@@ -1274,24 +1274,28 @@
     </div>
   </div>
 
-  <!-- MODAL: CONFIRMAR ANULACIÓN DE SERVICIO -->
+  <!-- MODAL UNIFICADO: ANULAR / REACTIVAR / ELIMINAR PROGRAMACIÓN (CON MOTIVO Y AUDITORÍA) -->
   <div id="modal-confirmar-anular-servicio" class="fixed inset-0 bg-navy-950/80 backdrop-blur-2xs z-[60] hidden flex items-center justify-center p-3">
-    <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+    <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
       <div class="flex items-start space-x-3">
-        <div class="w-10 h-10 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+        <div id="icono-accion-servicio-box" class="w-10 h-10 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
           <i data-lucide="alert-octagon" class="w-5 h-5"></i>
         </div>
-        <div>
-          <h3 class="text-sm font-black text-navy-900">¿Desea anular este servicio?</h3>
-          <p class="text-xs text-slate-500 mt-1">Esta acción no se puede deshacer.</p>
+        <div class="flex-1 min-w-0">
+          <h3 id="titulo-accion-servicio-modal" class="text-sm font-black text-navy-900">¿Desea anular este servicio?</h3>
+          <p id="desc-accion-servicio-modal" class="text-xs text-slate-500 mt-1">Permanecerá visible en la web del administrador, pero desaparecerá de la app del conductor.</p>
           <span id="lbl-anular-cod-servicio" class="inline-block mt-2 px-2.5 py-0.5 rounded-lg bg-slate-100 font-mono text-xs font-black text-navy-900">-</span>
         </div>
+      </div>
+      <div>
+        <label for="input-motivo-accion-servicio" class="block text-[11px] font-bold text-slate-700 mb-1">Motivo de la acción (se guardará usuario, fecha, hora y motivo): *</label>
+        <input type="text" id="input-motivo-accion-servicio" placeholder="Ej. Solicitud del cliente / Reprogramación operativa" class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium">
       </div>
       <div class="pt-2 flex items-center justify-end space-x-2 border-t border-slate-100">
         <button type="button" onclick="cerrarModal('modal-confirmar-anular-servicio')" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition cursor-pointer">
           Cancelar
         </button>
-        <button type="button" onclick="confirmarAnularServicio()" class="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-sm transition cursor-pointer">
+        <button type="button" id="btn-confirmar-accion-servicio" onclick="confirmarAccionEstadoServicio()" class="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-sm transition cursor-pointer">
           Sí, Anular
         </button>
       </div>
@@ -1433,10 +1437,10 @@
         <!-- Banner de Ayuda y Descarga de Plantilla -->
         <div class="p-3 bg-emerald-50 rounded-2xl border border-emerald-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
-            <strong class="text-emerald-950 text-xs block">¿No tienes el formato oficial de columnas?</strong>
-            <span class="text-[10px] text-emerald-800">Descarga la plantilla con encabezados listos: CLIENTE, FECHA, ORIGEN, DESTINO, TRACTO, CARRETA, CONDUCTOR, AUXILIAR.</span>
+            <strong class="text-emerald-950 text-xs block">Plantilla Oficial de Programación (18 columnas + hoja Indicaciones)</strong>
+            <span class="text-[10px] text-emerald-800">Agrupa múltiples puntos por Código de servicio, evita duplicados y omite servicios Finalizados/Eliminados automáticamente.</span>
           </div>
-          <button type="button" onclick="descargarPlantillaExcelProgramacion()" class="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl flex items-center space-x-1 shrink-0 transition shadow-2xs">
+          <button type="button" onclick="descargarPlantillaExcelProgramacion()" class="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl flex items-center space-x-1 shrink-0 transition shadow-2xs cursor-pointer">
             <i data-lucide="download" class="w-3.5 h-3.5"></i>
             <span>Descargar Plantilla (.xlsx)</span>
           </button>
@@ -1454,25 +1458,24 @@
 
         <!-- Vista Previa de Filas Detectadas -->
         <div id="cont-preview-excel-prog" class="hidden space-y-2">
-          <div class="flex items-center justify-between">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <strong class="text-xs text-navy-900 font-extrabold flex items-center space-x-1">
               <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              <span>Rutas detectadas en el archivo: <span id="lbl-filas-excel-count" class="text-emerald-600 font-bold">0</span></span>
+              <span>Servicios detectados: <span id="lbl-filas-excel-count" class="text-emerald-600 font-bold">0</span></span>
             </strong>
-            <span class="text-[10px] text-slate-400">Revisa la tabla antes de publicar</span>
+            <span id="lbl-resumen-clasificacion-excel" class="text-[10px] font-semibold text-slate-500"></span>
           </div>
 
           <div class="max-h-52 overflow-x-auto overflow-y-auto rounded-2xl border border-slate-200">
             <table class="w-full text-left text-[11px] text-slate-700">
               <thead class="bg-slate-100 text-slate-500 uppercase text-[9px] font-bold sticky top-0">
                 <tr>
-                  <th class="p-2">#</th>
+                  <th class="p-2">Código</th>
+                  <th class="p-2">Acción</th>
                   <th class="p-2">Cliente</th>
-                  <th class="p-2">Origen</th>
-                  <th class="p-2">Destino</th>
-                  <th class="p-2">Tracto/Carreta</th>
-                  <th class="p-2">Conductor</th>
-                  <th class="p-2">Auxiliar</th>
+                  <th class="p-2">Cargas / Descargas</th>
+                  <th class="p-2">Placas</th>
+                  <th class="p-2">Conductor / Aux</th>
                   <th class="p-2">Fecha</th>
                 </tr>
               </thead>
@@ -2667,6 +2670,81 @@
       } catch(e) { return []; }
     }
 
+    function leerServiciosEliminados() {
+      try {
+        const raw = JSON.parse(localStorage.getItem("NEXA_RUTA_SERVICIOS_ELIMINADOS") || "[]");
+        return Array.isArray(raw) ? raw.map(x => String(x).trim()).filter(Boolean) : [];
+      } catch(e) { return []; }
+    }
+
+    function marcarServicioEliminadoLocal(codServicio, eliminado = true) {
+      try {
+        const cod = String(codServicio || "").trim();
+        if (!cod) return;
+        let lista = leerServiciosEliminados();
+        if (eliminado) {
+          if (!lista.includes(cod)) lista.push(cod);
+        } else {
+          lista = lista.filter(x => x !== cod);
+        }
+        localStorage.setItem("NEXA_RUTA_SERVICIOS_ELIMINADOS", JSON.stringify(lista));
+      } catch(e) {}
+    }
+
+    const ETAPAS_OFICIALES_SERVICIO = [
+      { id: "inicio_ruta", orden: 1, nombre: "Inicio de ruta", estado: "En ruta", requiereKm: "INICIAL" },
+      { id: "llegada_origen", orden: 2, nombre: "Llegada al almacén de origen", estado: "En ruta" },
+      { id: "fin_carga", orden: 3, nombre: "Finalización de carga", estado: "En ruta" },
+      { id: "llegada_destino", orden: 4, nombre: "Llegada al almacén de destino", estado: "En destino" },
+      { id: "fin_descarga", orden: 5, nombre: "Finalización de descarga", estado: "En destino" },
+      { id: "fin_ruta", orden: 6, nombre: "Fin de ruta", estado: "Finalizado", requiereKm: "FINAL" }
+    ];
+
+    function servicioEstaFinalizado(s) {
+      const est = String((s && s.estado) || "").trim().toLowerCase();
+      return est === "finalizado" || est === "completado";
+    }
+
+    function servicioEstaEliminado(s) {
+      if (!s) return false;
+      const est = String(s.estado || "").trim().toLowerCase();
+      return s.eliminado === true || String(s.eliminado || "").toUpperCase() === "SI" || est === "eliminado" || leerServiciosEliminados().includes(String(s.cod_servicio || "").trim());
+    }
+
+    function servicioYaInicio(s) {
+      if (!s) return false;
+      if (Array.isArray(s.etapas_registro) && s.etapas_registro.length > 0) return true;
+      const est = String(s.estado || "").trim().toLowerCase();
+      if (!est || est === "programado" || est === "asignado" || est === "pendiente" || est === "por iniciar" || est === "anulado" || est === "cancelado") {
+        return false;
+      }
+      return true;
+    }
+
+    function generarCodigoServicioCorrelativo(extraCodigos = []) {
+      const anio = new Date().getFullYear();
+      const todos = new Set([
+        ...(DB_LOCAL.servicios || []).map(s => String(s.cod_servicio || s.id_servicio || "").trim()),
+        ...leerServiciosAnulados(),
+        ...leerServiciosEliminados(),
+        ...(extraCodigos || []).map(c => String(c || "").trim())
+      ]);
+      let maxNum = 0;
+      todos.forEach(cod => {
+        const mAnio = cod.match(new RegExp(`^SRV-${anio}-(\\d+)$`, "i"));
+        const mGen = cod.match(/^SRV-(\d+)$/i);
+        if (mAnio) maxNum = Math.max(maxNum, parseInt(mAnio[1], 10) || 0);
+        else if (mGen) maxNum = Math.max(maxNum, parseInt(mGen[1], 10) || 0);
+      });
+      let sig = maxNum + 1;
+      let candidato = `SRV-${anio}-${String(sig).padStart(4, "0")}`;
+      while (todos.has(candidato)) {
+        sig++;
+        candidato = `SRV-${anio}-${String(sig).padStart(4, "0")}`;
+      }
+      return candidato;
+    }
+
     function marcarServicioAnuladoLocal(codServicio, anulado = true) {
       try {
         const cod = String(codServicio || "").trim();
@@ -2867,14 +2945,16 @@
           if (nuevosSv.length > 0) DB_LOCAL.servicios = nuevosSv.concat(DB_LOCAL.servicios || []);
         }
         const srvAnulados = leerServiciosAnulados();
-        if (srvAnulados.length > 0) {
-          (DB_LOCAL.servicios || []).forEach(s => {
-            if (srvAnulados.includes(s.cod_servicio)) {
-              s.estado = "Anulado";
-              if (!s.motivo_cancelacion) s.motivo_cancelacion = "Anulado desde Programación";
-            }
-          });
-        }
+        const srvEliminados = leerServiciosEliminados();
+        (DB_LOCAL.servicios || []).forEach(s => {
+          if (srvAnulados.includes(s.cod_servicio) && !servicioEstaFinalizado(s)) {
+            s.estado = "Anulado";
+            if (!s.motivo_cancelacion) s.motivo_cancelacion = "Anulado desde Programación";
+          }
+          if (srvEliminados.includes(s.cod_servicio) && !servicioEstaFinalizado(s)) {
+            s.eliminado = true;
+          }
+        });
         const audProgGuard = safeParseLS("NEXA_RUTA_AUDITORIA_PROG_CUSTOM", []);
         if (Array.isArray(audProgGuard) && audProgGuard.length > 0) {
           DB_LOCAL.auditoria_programacion = audProgGuard;
@@ -3057,12 +3137,14 @@
         if (payload.nuevoConductor && !DB_LOCAL.conductores.some(c => c.id_conductor === payload.nuevoConductor.id_conductor || String(c.dni) === String(payload.nuevoConductor.dni))) {
           DB_LOCAL.conductores.push(payload.nuevoConductor);
         }
-        if (payload.action === "supervisor/asignar_ruta" || payload.action === "supervisor/asignar_servicio" || payload.action === "supervisor/modificar_programacion" || payload.action === "supervisor/crear_programacion" || payload.action === "supervisor/anular_servicio") {
+        if (payload.action === "supervisor/asignar_ruta" || payload.action === "supervisor/asignar_servicio" || payload.action === "supervisor/modificar_programacion" || payload.action === "supervisor/crear_programacion" || payload.action === "supervisor/anular_servicio" || payload.action === "supervisor/reactivar_servicio" || payload.action === "supervisor/eliminar_logico_servicio") {
           const codP = payload.cod_servicio;
           if (codP) {
             const srvEx = (DB_LOCAL.servicios || []).find(s => s.cod_servicio === codP);
             if (srvEx) {
+              if (payload.action === "supervisor/eliminar_logico_servicio" || payload.eliminado) srvEx.eliminado = true;
               if (payload.estado) srvEx.estado = payload.estado;
+              if (payload.motivo_accion) srvEx.motivo_accion = payload.motivo_accion;
               if (payload.cliente_razon_social) srvEx.cliente = payload.cliente_razon_social;
               if (payload.id_conductor) srvEx.id_conductor = payload.id_conductor;
               if (payload.placa_tracto) srvEx.placa_tracto = payload.placa_tracto;
@@ -3488,10 +3570,11 @@
             });
           }
 
-          // 3. SINCRONIZAR SERVICIOS Y RUTAS ASIGNADAS DESDE GOOGLE SHEETS (Con protección de pendientes y anulados locales)
+          // 3. SINCRONIZAR SERVICIOS Y RUTAS ASIGNADAS DESDE GOOGLE SHEETS (Con protección de pendientes, anulados y eliminados locales)
           if (Array.isArray(data.servicios) && data.servicios.length > 0) {
             const parseJsonSafe = (str) => { try { return (typeof str === 'string' && str.trim().startsWith('[')) ? JSON.parse(str) : null; } catch(e) { return null; } };
             const srvAnulados = leerServiciosAnulados();
+            const srvEliminados = leerServiciosEliminados();
             const codPendientesSrv = new Set(
               leerPendientes()
                 .map(x => x && x.payload ? x.payload : null)
@@ -3502,11 +3585,16 @@
               const cod = String(sCloud.COD_SERVICIO || sCloud.cod_servicio || "").trim();
               if (!cod) return;
               const esAnuladoLocal = srvAnulados.includes(cod);
+              const esEliminadoLocal = srvEliminados.includes(cod) || String(sCloud.ELIMINADO || "").toUpperCase() === "SI";
+              if (esEliminadoLocal && !srvEliminados.includes(cod)) {
+                marcarServicioEliminadoLocal(cod, true);
+              }
               // Si hay cambios locales pendientes en cola para este servicio, nunca pisar con la nube
               if (codPendientesSrv.has(cod)) {
-                if (esAnuladoLocal) {
-                  const sPend = DB_LOCAL.servicios.find(s => s.cod_servicio === cod);
-                  if (sPend) sPend.estado = "Anulado";
+                const sPend = DB_LOCAL.servicios.find(s => s.cod_servicio === cod);
+                if (sPend) {
+                  if (esAnuladoLocal) sPend.estado = "Anulado";
+                  if (esEliminadoLocal) sPend.eliminado = true;
                 }
                 return;
               }
@@ -3516,6 +3604,7 @@
               const cargasCloud = parseJsonSafe(sCloud.PUNTOS_CARGA_JSON);
               const descargasCloud = parseJsonSafe(sCloud.PUNTOS_DESCARGA_JSON);
               const mercCloud = parseJsonSafe(sCloud.MERCANCIAS_JSON);
+              const etapasCloud = parseJsonSafe(sCloud.ETAPAS_JSON);
               const tipoOpCloud = sCloud.TIPO_OPERACION ? String(sCloud.TIPO_OPERACION).split(',').map(x => x.trim()).filter(Boolean) : null;
 
               const idx = DB_LOCAL.servicios.findIndex(s => s.cod_servicio === cod);
@@ -3523,13 +3612,16 @@
                 const srvLocal = DB_LOCAL.servicios[idx];
                 const editReciente = srvLocal._localUpdatedAt && (Date.now() - srvLocal._localUpdatedAt < 120000);
                 const esStubVacio = !srvLocal.cliente || srvLocal.cliente === "Servicio en Curso";
-                if ((esAnuladoLocal || srvLocal.estado === "Anulado" || srvLocal.estado === "Cancelado") && !esStubVacio) {
-                  srvLocal.estado = (srvLocal.estado === "Cancelado") ? "Cancelado" : "Anulado";
+                if (esEliminadoLocal) srvLocal.eliminado = true;
+                if ((esAnuladoLocal || srvLocal.estado === "Anulado" || srvLocal.estado === "Cancelado" || servicioEstaFinalizado(srvLocal)) && !esStubVacio) {
+                  if (esAnuladoLocal && !servicioEstaFinalizado(srvLocal)) srvLocal.estado = "Anulado";
                   return;
                 }
                 if (editReciente && !esStubVacio) return;
-                if (esAnuladoLocal || srvLocal.estado === "Anulado" || srvLocal.estado === "Cancelado") {
-                  srvLocal.estado = (srvLocal.estado === "Cancelado") ? "Cancelado" : "Anulado";
+                if (esAnuladoLocal) {
+                  srvLocal.estado = "Anulado";
+                } else if (servicioEstaFinalizado(srvLocal)) {
+                  srvLocal.estado = "Finalizado";
                 } else if (sCloud.ESTADO_OPERATIVO) {
                   srvLocal.estado = sCloud.ESTADO_OPERATIVO;
                 }
@@ -3548,6 +3640,7 @@
                 if (sCloud.HORA_PROGRAMADA) srvLocal.hora_programada = sCloud.HORA_PROGRAMADA;
                 if (sCloud.INSTRUCCIONES) srvLocal.instrucciones = sCloud.INSTRUCCIONES;
                 if (sCloud.AUXILIAR !== undefined && sCloud.AUXILIAR !== "") srvLocal.auxiliar = sCloud.AUXILIAR;
+                if (sCloud.MOTIVO_ACCION) srvLocal.motivo_accion = sCloud.MOTIVO_ACCION;
                 if (tipoOpCloud) srvLocal.tipo_operacion = tipoOpCloud;
                 if (sCloud.FECHA_CITA) srvLocal.fecha_cita = sCloud.FECHA_CITA;
                 if (cargasCloud) srvLocal.puntos_carga = cargasCloud;
@@ -3556,6 +3649,9 @@
                   srvLocal.cantidad_destinos = descargasCloud.length;
                 }
                 if (mercCloud) srvLocal.mercancias = mercCloud;
+                if (etapasCloud && (!Array.isArray(srvLocal.etapas_registro) || etapasCloud.length > srvLocal.etapas_registro.length)) {
+                  srvLocal.etapas_registro = etapasCloud;
+                }
               } else {
                 // Nuevo viaje creado en otra PC y guardado en Google Sheets
                 DB_LOCAL.servicios.push({
@@ -3572,6 +3668,9 @@
                   parada_actual: sCloud.PARADA_ACTUAL || sCloud.destino || "Destino",
                   paradas: descargasCloud || [{ id: "DST-1", orden: 1, nombre: sCloud.PARADA_ACTUAL || "Destino", estado: sCloud.ESTADO_OPERATIVO || "PENDIENTE" }],
                   estado: esAnuladoLocal ? "Anulado" : (sCloud.ESTADO_OPERATIVO || "Programado"),
+                  eliminado: esEliminadoLocal,
+                  motivo_accion: sCloud.MOTIVO_ACCION || "",
+                  etapas_registro: etapasCloud || [],
                   alerta_retraso: "A TIEMPO",
                   km_inicial: sCloud.KM_INICIAL || 148500,
                   km_final: sCloud.KM_FINAL || null,
@@ -4209,15 +4308,21 @@ function abrirPortalConductor() {
         persistirUsuariosYEmpresasLocales();
       }
 
-      let misServicios = (DB_LOCAL.servicios || []).filter(s => 
-        (s.estado !== "Anulado" && s.estado !== "Cancelado") &&
-        ((cndFicha && s.id_conductor === cndFicha.id_conductor) || 
-        (sesionActual.nombre && s.conductor_nombre && s.conductor_nombre.toLowerCase().includes(sesionActual.nombre.toLowerCase())))
+      const todosMisServicios = (DB_LOCAL.servicios || []).filter(s =>
+        (cndFicha && s.id_conductor === cndFicha.id_conductor) ||
+        (sesionActual.nombre && s.conductor_nombre && s.conductor_nombre.toLowerCase().includes(sesionActual.nombre.toLowerCase()))
       );
 
-      // Si el conductor es recién creado y aún no tiene viajes de Programación asignados, proveer servicio operativo inmediato
-      if (misServicios.length === 0 && cndFicha) {
-        const idSrvAuto = "SRV-" + new Date().getFullYear() + "-" + (cndFicha.id_conductor ? cndFicha.id_conductor.replace(/[^0-9]/g, '').slice(-4) || '1001' : '1001');
+      let misServicios = todosMisServicios.filter(s =>
+        s.estado !== "Anulado" &&
+        s.estado !== "Cancelado" &&
+        !servicioEstaFinalizado(s) &&
+        !servicioEstaEliminado(s)
+      );
+
+      // Sólo si el conductor nunca ha tenido ningún servicio asignado en absoluto (cuenta recién creada sin historial)
+      if (todosMisServicios.length === 0 && cndFicha) {
+        const idSrvAuto = generarCodigoServicioCorrelativo();
         const srvAuto = {
           cod_servicio: idSrvAuto,
           id_empresa: cndFicha.id_empresa || (sesionActual ? sesionActual.id_empresa : 'TRP-001'),
@@ -4281,7 +4386,13 @@ function abrirPortalConductor() {
           </div>
 
           <div class="space-y-3">
-            ${misServicios.map(srv => renderizarTarjetaServicioConductor(srv)).join('')}
+            ${misServicios.length === 0 ? `
+              <div class="bg-white rounded-3xl p-6 border border-slate-200 text-center space-y-2 shadow-xs">
+                <i data-lucide="calendar-off" class="w-8 h-8 text-slate-400 mx-auto"></i>
+                <p class="text-xs font-extrabold text-navy-900">Sin servicios activos asignados</p>
+                <p class="text-[11px] text-slate-500">Cuando Operaciones te asigne o reactive una programación, aparecerá aquí automáticamente.</p>
+              </div>
+            ` : misServicios.map(srv => renderizarTarjetaServicioConductor(srv)).join('')}
           </div>
         </div>
       `;
@@ -4427,6 +4538,48 @@ function abrirPortalConductor() {
               <i data-lucide="camera" class="w-5 h-5 stroke-[2.2]"></i>
               <span>Subir foto de evidencia</span>
             </button>
+          </div>
+
+          <!-- SEGUIMIENTO DE ETAPAS DEL SERVICIO (6 ETAPAS OFICIALES) -->
+          <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-3">
+            <div class="flex items-center justify-between pb-2 border-b border-slate-100">
+              <span class="text-xs font-extrabold text-navy-900 flex items-center space-x-1.5">
+                <i data-lucide="route" class="w-4 h-4 text-turquoise-600"></i>
+                <span>Etapas del Servicio (1 a 6)</span>
+              </span>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-navy-900">${(srv.etapas_registro || []).length} / 6</span>
+            </div>
+            <div class="space-y-2">
+              ${(() => {
+                const regs = Array.isArray(srv.etapas_registro) ? srv.etapas_registro : [];
+                const nextOrd = regs.length + 1;
+                return ETAPAS_OFICIALES_SERVICIO.map(et => {
+                  const reg = regs.find(r => r.id === et.id || r.orden === et.orden);
+                  const esSiguiente = !servicioEstaFinalizado(srv) && !reg && et.orden === nextOrd;
+                  const fotosEt = fotosConductorIndividual.filter(f => f.etapa_id === et.id);
+                  return `
+                    <div class="p-2.5 rounded-2xl border ${reg ? 'bg-emerald-50/70 border-emerald-200' : (esSiguiente ? 'bg-turquoise-50/70 border-turquoise-400' : 'bg-slate-50 border-slate-200 opacity-75')} flex items-center justify-between gap-2">
+                      <div class="min-w-0">
+                        <div class="flex items-center space-x-1.5">
+                          <span class="w-5 h-5 rounded-full text-[10px] font-black flex items-center justify-center shrink-0 ${reg ? 'bg-emerald-600 text-white' : (esSiguiente ? 'bg-turquoise-600 text-white' : 'bg-slate-200 text-slate-600')}">${reg ? '✓' : et.orden}</span>
+                          <span class="text-xs font-bold text-navy-900 truncate">${et.nombre}</span>
+                        </div>
+                        ${reg ? `
+                          <span class="text-[10px] text-emerald-800 font-mono block pl-6 mt-0.5">🕒 ${reg.fecha_hora} • 🛣️ ${Number(reg.kilometraje || 0).toLocaleString()} km${fotosEt.length ? ` • 📷 ${fotosEt.length} foto(s)` : ''}</span>
+                        ` : `
+                          <span class="text-[10px] text-slate-400 block pl-6 mt-0.5">${esSiguiente ? 'Listo para registrar etapa' : 'Pendiente de etapa anterior'}</span>
+                        `}
+                      </div>
+                      ${esSiguiente ? `
+                        <button type="button" onclick="registrarEtapaServicioConductor('${srv.cod_servicio}', '${et.id}')" class="px-3 py-1.5 bg-navy-900 hover:bg-turquoise-600 text-white rounded-xl text-[11px] font-extrabold shrink-0 transition cursor-pointer">
+                          Registrar
+                        </button>
+                      ` : ''}
+                    </div>
+                  `;
+                }).join('');
+              })()}
+            </div>
           </div>
 
           <!-- CONTROLES RÁPIDOS -->
@@ -5461,7 +5614,12 @@ function restablecerClaveUsuarioRapido(usuario) {
 // 03. PROGRAMACIÓN - GESTIÓN DE OPERACIONES (Image 5)
 // =========================================================================
 function renderizarModulo03Programacion(main, empId) {
-  const serviciosEmp = (DB_LOCAL.servicios || []).filter(s => !empId || empId === 'TODAS' || s.id_empresa === empId || s.id_empresa === 'TODAS');
+  // Módulo 03 muestra únicamente servicios que requieren gestión operativa (excluye Finalizados y Eliminados; conserva Anulados para poder Reactivar o Eliminar)
+  const serviciosEmp = (DB_LOCAL.servicios || []).filter(s =>
+    (!empId || empId === 'TODAS' || s.id_empresa === empId || s.id_empresa === 'TODAS') &&
+    !servicioEstaFinalizado(s) &&
+    !servicioEstaEliminado(s)
+  );
   const auditoriaProg = (DB_LOCAL.auditoria_programacion || []).filter(a => !empId || empId === 'TODAS' || a.id_empresa === empId || a.id_empresa === 'TODAS');
 
   main.innerHTML = `
@@ -5473,12 +5631,16 @@ function renderizarModulo03Programacion(main, empId) {
             <span class="px-2 py-0.5 rounded-md bg-navy-900 text-turquoise-400 font-mono text-xs font-black">03</span>
             <h1 class="text-xl font-black text-navy-900 tracking-tight">PROGRAMACIÓN — Gestión de Operaciones</h1>
           </div>
-          <p class="text-xs text-slate-500 mt-0.5">${obtenerNombreEmpresa(empId)} • Rutas, paradas intermedias, asignación de tractos, carretas y personal</p>
+          <p class="text-xs text-slate-500 mt-0.5">${obtenerNombreEmpresa(empId)} • Solo servicios que requieren gestión operativa (los Finalizados pasan automáticamente a 04. Servicios)</p>
         </div>
-        <div class="flex items-center space-x-2">
+        <div class="flex flex-wrap items-center gap-2">
           <button onclick="abrirModalCrearProgramacionManual()" class="px-3.5 py-2 bg-turquoise-600 hover:bg-turquoise-500 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-sm transition cursor-pointer">
             <i data-lucide="plus-circle" class="w-4 h-4"></i>
             <span>+ Programación Manual</span>
+          </button>
+          <button onclick="descargarPlantillaExcelProgramacion()" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-navy-900 border border-slate-300 rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-2xs transition cursor-pointer">
+            <i data-lucide="download" class="w-4 h-4"></i>
+            <span>Plantilla Excel</span>
           </button>
           <button onclick="abrirModalImportarExcelSupervisor()" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-sm transition cursor-pointer">
             <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
@@ -5579,22 +5741,36 @@ function renderizarModulo03Programacion(main, empId) {
                     </div>
                   </div>
 
-                  <!-- Botones de Acción de Programación (Editar / Anular) -->
-                  <div class="pt-2 border-t border-slate-100">
+                  <!-- Botones de Acción de Programación (Editar / Anular / Reactivar / Eliminar) -->
+                  <div class="pt-2 border-t border-slate-100 space-y-2">
                     ${estaAnulado ? `
-                      <div class="w-full py-2 px-3 bg-rose-50 border border-rose-200 rounded-xl text-center text-[11px] font-bold text-rose-700">
-                        Servicio anulado
+                      <div class="w-full py-1.5 px-3 bg-rose-50 border border-rose-200 rounded-xl text-center text-[11px] font-bold text-rose-700">
+                        Servicio anulado ${s.motivo_cancelacion || s.motivo_accion ? `• ${(s.motivo_cancelacion || s.motivo_accion)}` : '(oculto en App Conductor)'}
                       </div>
-                    ` : `
                       <div class="grid grid-cols-2 gap-2 text-xs">
-                        <button type="button" onclick="abrirModalEditarProgramacionCompleta('${s.cod_servicio}')" class="py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl transition flex items-center justify-center space-x-1 cursor-pointer shadow-2xs">
+                        <button type="button" onclick="abrirModalAccionServicioProg('${s.cod_servicio}', 'reactivar')" class="py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition flex items-center justify-center space-x-1 cursor-pointer shadow-2xs">
+                          <span>🟢 Reactivar</span>
+                        </button>
+                        <button type="button" onclick="abrirModalAccionServicioProg('${s.cod_servicio}', 'eliminar')" class="py-2 px-3 bg-slate-700 hover:bg-slate-800 text-white font-bold rounded-xl transition flex items-center justify-center space-x-1 cursor-pointer shadow-2xs">
+                          <span>🗑️ Eliminar</span>
+                        </button>
+                      </div>
+                    ` : (() => {
+                      const iniciado = servicioYaInicio(s);
+                      return `
+                      <div class="grid grid-cols-3 gap-1.5 text-[11px]">
+                        <button type="button" onclick="abrirModalEditarProgramacionCompleta('${s.cod_servicio}')" class="py-2 px-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl transition flex items-center justify-center space-x-1 cursor-pointer shadow-2xs">
                           <span>🟦 Editar</span>
                         </button>
-                        <button type="button" onclick="abrirModalConfirmarAnularServicio('${s.cod_servicio}')" class="py-2 px-3 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl transition flex items-center justify-center space-x-1 cursor-pointer shadow-2xs">
+                        <button type="button" onclick="abrirModalAccionServicioProg('${s.cod_servicio}', 'anular')" ${iniciado ? 'disabled title="No se puede anular directamente un servicio que ya inició"' : ''} class="py-2 px-2 ${iniciado ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-rose-600 hover:bg-rose-700 text-white cursor-pointer'} font-bold rounded-xl transition flex items-center justify-center space-x-1 shadow-2xs">
                           <span>🟥 Anular</span>
                         </button>
+                        <button type="button" onclick="abrirModalAccionServicioProg('${s.cod_servicio}', 'eliminar')" class="py-2 px-2 bg-slate-700 hover:bg-slate-800 text-white font-bold rounded-xl transition flex items-center justify-center space-x-1 cursor-pointer shadow-2xs">
+                          <span>🗑️ Eliminar</span>
+                        </button>
                       </div>
-                    `}
+                    `;
+                    })()}
                   </div>
                 </div>
               `;
@@ -5699,7 +5875,7 @@ function renderizarTablaMercanciasProg() {
   const lbl = document.getElementById("lbl-resumen-mercancia-prog");
   if (lbl) lbl.textContent = `${mercanciasProg.length} mercancía(s) registrada(s)`;
   if (!tbody) return;
-  const unidadesOpts = ["TM", "KG", "Pallets", "Bultos", "Cajas", "Unidades", "M3", "Sacos", "Galones"];
+  const unidadesOpts = ["TN", "KG", "Unidad", "Pallet", "Contenedor", "M3", "TM", "Pallets", "Bultos", "Cajas", "Unidades", "Sacos", "Galones"];
   tbody.innerHTML = mercanciasProg.map((m, idx) => `
     <tr>
       <td class="p-1.5"><input type="text" value="${(m.tipo || '').replace(/"/g, '&quot;')}" oninput="mercanciasProg[${idx}].tipo = this.value" placeholder="Ej. Carga General / Cemento / Alimentos" class="w-full p-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"></td>
@@ -5770,7 +5946,7 @@ function importarExcelPuntosProg(tipo, inputEl) {
   const reader = new FileReader();
   reader.onload = function(e) {
     try {
-      const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+      const wb = leerLibroExcelOCsv(e.target.result, file.name);
       const ws = wb.Sheets[wb.SheetNames[0]];
       const rows = XLSX.utils.sheet_to_json(ws, { defval: "" });
       if (!rows || rows.length === 0) {
@@ -5910,11 +6086,7 @@ function abrirModalCrearProgramacionManual() {
 
   const codInput = document.getElementById("prog-crear-cod");
   if (codInput) {
-    let srvNum = (DB_LOCAL.servicios || []).length + 1;
-    while ((DB_LOCAL.servicios || []).some(s => (s.cod_servicio || s.id_servicio) === ('SRV-2026-' + String(srvNum).padStart(4, '0')))) {
-      srvNum++;
-    }
-    codInput.value = 'SRV-2026-' + String(srvNum).padStart(4, '0');
+    codInput.value = generarCodigoServicioCorrelativo();
   }
   if (document.getElementById("prog-crear-fecha-reg")) document.getElementById("prog-crear-fecha-reg").value = fechaPe;
   if (document.getElementById("prog-crear-hora-reg")) document.getElementById("prog-crear-hora-reg").value = horaPe;
@@ -5990,10 +6162,71 @@ function abrirModalEditarProgramacionCompleta(codServicio) {
   lucide.createIcons();
 }
 
+let servicioAccionPendienteTipo = 'anular';
+
 function abrirModalConfirmarAnularServicio(codServicio) {
+  return abrirModalAccionServicioProg(codServicio, 'anular');
+}
+
+function abrirModalAccionServicioProg(codServicio, tipo = 'anular') {
+  const s = (DB_LOCAL.servicios || []).find(x => x.cod_servicio === codServicio);
+  if (!s) return;
+
+  if (servicioEstaFinalizado(s)) {
+    mostrarToast("No se puede modificar un servicio que ya está FINALIZADO.", "warning");
+    return;
+  }
+  if (tipo === 'anular' && servicioYaInicio(s)) {
+    mostrarToast("No se puede anular directamente un servicio que ya inició su recorrido.", "warning");
+    return;
+  }
+
   servicioAnularPendienteCod = codServicio;
+  servicioAccionPendienteTipo = tipo;
+
   const lbl = document.getElementById("lbl-anular-cod-servicio");
   if (lbl) lbl.textContent = codServicio;
+
+  const titulo = document.getElementById("titulo-accion-servicio-modal");
+  const desc = document.getElementById("desc-accion-servicio-modal");
+  const btn = document.getElementById("btn-confirmar-accion-servicio");
+  const iconBox = document.getElementById("icono-accion-servicio-box");
+  const inMotivo = document.getElementById("input-motivo-accion-servicio");
+
+  if (inMotivo) {
+    inMotivo.value = tipo === 'anular'
+      ? "Anulado desde Programación"
+      : tipo === 'reactivar'
+      ? "Reactivación de programación original"
+      : "Retirado de programación operativa";
+  }
+
+  if (tipo === 'reactivar') {
+    if (titulo) titulo.textContent = "¿Desea reactivar esta programación?";
+    if (desc) desc.textContent = "Se recuperará el mismo código original con todos sus registros y volverá a estar visible en la App del conductor si tiene chofer asignado.";
+    if (btn) {
+      btn.textContent = "Sí, Reactivar";
+      btn.className = "px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm transition cursor-pointer";
+    }
+    if (iconBox) iconBox.className = "w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0";
+  } else if (tipo === 'eliminar') {
+    if (titulo) titulo.textContent = "¿Desea eliminar de Programación activa?";
+    if (desc) desc.textContent = "Retira la programación de las vistas operativas (web y app móvil), conservando su historial completo en la base de datos.";
+    if (btn) {
+      btn.textContent = "Sí, Eliminar";
+      btn.className = "px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-xl shadow-sm transition cursor-pointer";
+    }
+    if (iconBox) iconBox.className = "w-10 h-10 rounded-2xl bg-slate-200 text-slate-700 flex items-center justify-center shrink-0";
+  } else {
+    if (titulo) titulo.textContent = "¿Desea anular este servicio?";
+    if (desc) desc.textContent = "Cambia el estado a ANULADO. Permanece visible en la web del administrador, pero desaparece de la aplicación del conductor.";
+    if (btn) {
+      btn.textContent = "Sí, Anular";
+      btn.className = "px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-sm transition cursor-pointer";
+    }
+    if (iconBox) iconBox.className = "w-10 h-10 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0";
+  }
+
   const modal = document.getElementById("modal-confirmar-anular-servicio");
   if (modal) {
     modal.classList.remove("hidden");
@@ -6002,28 +6235,81 @@ function abrirModalConfirmarAnularServicio(codServicio) {
 }
 
 function confirmarAnularServicio() {
+  servicioAccionPendienteTipo = 'anular';
+  return confirmarAccionEstadoServicio();
+}
+
+function confirmarAccionEstadoServicio() {
   const codServicio = servicioAnularPendienteCod;
+  const tipo = servicioAccionPendienteTipo || 'anular';
   const s = (DB_LOCAL.servicios || []).find(x => x.cod_servicio === codServicio);
   if (!s) {
     cerrarModal("modal-confirmar-anular-servicio");
     return;
   }
-  s.estado = 'Anulado';
-  s.motivo_cancelacion = 'Anulado desde Programación';
-  s._localUpdatedAt = Date.now();
-  marcarServicioAnuladoLocal(codServicio, true);
-  registrarAuditoriaProgramacion(codServicio, 'Anulación de Servicio', `Servicio ${codServicio} anulado.`);
-  guardarBaseDatosLocal();
 
-  // Reemplazar en la cola cualquier programación previa de este mismo servicio antes de encolar Anulado
+  if (servicioEstaFinalizado(s)) {
+    mostrarToast("No se pueden modificar servicios FINALIZADOS.", "warning");
+    cerrarModal("modal-confirmar-anular-servicio");
+    return;
+  }
+  if (tipo === 'anular' && servicioYaInicio(s)) {
+    mostrarToast("No se puede anular directamente un servicio que ya inició.", "warning");
+    cerrarModal("modal-confirmar-anular-servicio");
+    return;
+  }
+
+  const motivoInput = (document.getElementById("input-motivo-accion-servicio")?.value || "").trim();
+  if (!motivoInput) {
+    mostrarToast("Ingresa el motivo para registrar usuario, fecha, hora y motivo.", "warning");
+    return;
+  }
+
+  const ahoraTxt = new Date().toLocaleString("es-PE", { timeZone: "America/Lima" });
+  const usuarioAccion = (sesionActual && (sesionActual.nombre || sesionActual.usuario)) || "Administrador";
+  s._localUpdatedAt = Date.now();
+  s.motivo_accion = `${motivoInput} (${usuarioAccion} • ${ahoraTxt})`;
+
+  // Reemplazar en la cola cualquier acción previa de programación para este código
   const colaFiltrada = leerPendientes().filter(item => !(item && item.payload && item.payload.cod_servicio === codServicio && /^supervisor\//.test(String(item.payload.action || ''))));
   guardarPendientes(colaFiltrada);
 
-  const payloadAnular = {
-    action: "supervisor/asignar_ruta",
+  let accionApi = "supervisor/anular_servicio";
+  let msgToast = `✅ Servicio ${codServicio} anulado correctamente.`;
+
+  if (tipo === 'anular') {
+    s.estado = 'Anulado';
+    s.motivo_cancelacion = motivoInput;
+    marcarServicioAnuladoLocal(codServicio, true);
+    registrarAuditoriaProgramacion(codServicio, 'Anulación de Servicio', `Motivo: ${motivoInput} | Usuario: ${usuarioAccion} | ${ahoraTxt}`);
+    accionApi = "supervisor/anular_servicio";
+  } else if (tipo === 'reactivar') {
+    s.estado = 'Programado';
+    s.eliminado = false;
+    s.motivo_reactivacion = motivoInput;
+    marcarServicioAnuladoLocal(codServicio, false);
+    marcarServicioEliminadoLocal(codServicio, false);
+    registrarAuditoriaProgramacion(codServicio, 'Reactivación de Servicio', `Recuperado mismo código ${codServicio} → Programado | Motivo: ${motivoInput} | Usuario: ${usuarioAccion} | ${ahoraTxt}`);
+    accionApi = "supervisor/reactivar_servicio";
+    msgToast = `🟢 Servicio ${codServicio} reactivado con su código y registros originales.`;
+  } else if (tipo === 'eliminar') {
+    s.eliminado = true;
+    s.motivo_eliminacion = motivoInput;
+    marcarServicioEliminadoLocal(codServicio, true);
+    registrarAuditoriaProgramacion(codServicio, 'Eliminación Operativa', `Retirado de vistas operativas (historial conservado en BD) | Motivo: ${motivoInput} | Usuario: ${usuarioAccion} | ${ahoraTxt}`);
+    accionApi = "supervisor/eliminar_logico_servicio";
+    msgToast = `🗑️ Programación ${codServicio} retirada de Programación activa (historial conservado en BD).`;
+  }
+
+  guardarBaseDatosLocal();
+
+  const payloadSync = {
+    action: accionApi,
     cod_servicio: codServicio,
     id_empresa: s.id_empresa,
-    estado: "Anulado",
+    estado: s.estado,
+    eliminado: Boolean(s.eliminado),
+    motivo_accion: s.motivo_accion,
     cliente_razon_social: s.cliente,
     id_conductor: s.id_conductor,
     placa_tracto: s.placa_tracto,
@@ -6031,12 +6317,12 @@ function confirmarAnularServicio() {
     origen: s.origen,
     parada_actual: s.parada_actual
   };
-  encolarPendiente(payloadAnular);
+  encolarPendiente(payloadSync);
   enviarPendientesNube().catch(() => {});
-  notificarCambioRealtime({ tipo: "PROGRAMACION_ANULADA", cod_servicio: codServicio });
+  notificarCambioRealtime({ tipo: `PROGRAMACION_${tipo.toUpperCase()}`, cod_servicio: codServicio });
 
   cerrarModal("modal-confirmar-anular-servicio");
-  mostrarToast(`✅ Servicio ${codServicio} anulado correctamente.`, "success");
+  mostrarToast(msgToast, "success");
   const main = document.getElementById("main-stage-area");
   renderizarModulo03Programacion(main, sesionActual ? sesionActual.id_empresa : 'TRP-001');
   lucide.createIcons();
@@ -6141,17 +6427,15 @@ function registrarAuditoriaProgramacion(codServicio, accion, detalle) {
 // 04. SERVICIOS - CONTROL Y SEGUIMIENTO (Image 6)
 // =========================================================================
 function renderizarModulo04Servicios(main, empId) {
-  // Los 7 estados especificados en Imagen 6:
-  // Programado, Pendiente, En ruta, En destino, Finalizado, Observado, Cancelado
+  // Conserva historial completo (incluye Programado, Asignado, En ruta, Finalizado, Observado, Cancelado/Anulado y retirados operativamente)
   const serviciosEmp = (DB_LOCAL.servicios || []).filter(s => !empId || empId === 'TODAS' || s.id_empresa === empId || s.id_empresa === 'TODAS');
 
   let filtrados = serviciosEmp.filter(s => {
     if (filtroEstadoServiciosEmpresa !== 'TODOS') {
       const est = (s.estado || '').toLowerCase();
-      if (filtroEstadoServiciosEmpresa === 'Programado' && s.estado !== 'Programado' && s.estado !== 'Asignado') return false;
-      if (filtroEstadoServiciosEmpresa === 'Pendiente' && s.estado !== 'Pendiente' && s.estado !== 'Por Iniciar') return false;
-      if (filtroEstadoServiciosEmpresa === 'En ruta' && !est.includes('ruta') && !est.includes('tránsito') && !est.includes('camino')) return false;
-      if (filtroEstadoServiciosEmpresa === 'En destino' && !est.includes('destino') && !est.includes('descarga')) return false;
+      if (filtroEstadoServiciosEmpresa === 'Programado' && s.estado !== 'Programado') return false;
+      if (filtroEstadoServiciosEmpresa === 'Asignado' && s.estado !== 'Asignado') return false;
+      if (filtroEstadoServiciosEmpresa === 'En ruta' && !est.includes('ruta') && !est.includes('tránsito') && !est.includes('camino') && !est.includes('carga') && !est.includes('destino') && !est.includes('descarga')) return false;
       if (filtroEstadoServiciosEmpresa === 'Finalizado' && s.estado !== 'Finalizado' && s.estado !== 'Completado') return false;
       if (filtroEstadoServiciosEmpresa === 'Observado' && s.estado !== 'Observado' && s.estado !== 'Con Incidencia') return false;
       if (filtroEstadoServiciosEmpresa === 'Cancelado' && s.estado !== 'Cancelado' && s.estado !== 'Anulado') return false;
@@ -6164,7 +6448,8 @@ function renderizarModulo04Servicios(main, empId) {
       const matchCnd = (s.conductor_nombre || '').toLowerCase().includes(q);
       const matchTracto = (s.placa_tracto || '').toLowerCase().includes(q);
       const matchCarreta = (s.placa_carreta || '').toLowerCase().includes(q);
-      return matchCod || matchCli || matchCnd || matchTracto || matchCarreta;
+      const matchFecha = [s.fecha_programada, s.fecha_registro, s.fecha_cita].some(f => String(f || '').toLowerCase().includes(q));
+      return matchCod || matchCli || matchCnd || matchTracto || matchCarreta || matchFecha;
     }
     return true;
   });
@@ -6176,9 +6461,9 @@ function renderizarModulo04Servicios(main, empId) {
         <div>
           <div class="flex items-center space-x-2">
             <span class="px-2 py-0.5 rounded-md bg-navy-900 text-turquoise-400 font-mono text-xs font-black">04</span>
-            <h1 class="text-xl font-black text-navy-900 tracking-tight">SERVICIOS — Control y Seguimiento de Operaciones</h1>
+            <h1 class="text-xl font-black text-navy-900 tracking-tight">SERVICIOS — Historial Completo y Seguimiento</h1>
           </div>
-          <p class="text-xs text-slate-500 mt-0.5">${obtenerNombreEmpresa(empId)} • Administración desde inicio hasta finalización con GPS, fotos e historial</p>
+          <p class="text-xs text-slate-500 mt-0.5">${obtenerNombreEmpresa(empId)} • Conserva historial íntegro de operaciones, etapas, fechas, kilómetros y fotografías</p>
         </div>
         <div class="flex items-center space-x-2">
           <button onclick="mostrarSeccionSupervisor('programacion')" class="px-3.5 py-2 bg-turquoise-600 hover:bg-turquoise-500 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-sm transition cursor-pointer">
@@ -6188,10 +6473,10 @@ function renderizarModulo04Servicios(main, empId) {
         </div>
       </div>
 
-      <!-- Filtros por los 7 Estados Oficiales (Imagen 6) -->
+      <!-- Filtros por Estados -->
       <div class="space-y-3">
         <div class="flex items-center flex-wrap gap-1.5 text-xs">
-          ${['TODOS', 'Programado', 'Pendiente', 'En ruta', 'En destino', 'Finalizado', 'Observado', 'Cancelado'].map(st => `
+          ${['TODOS', 'Programado', 'Asignado', 'En ruta', 'Finalizado', 'Observado', 'Cancelado'].map(st => `
             <button onclick="cambiarFiltroEstadoServiciosEmpresa('${st}')" class="px-3 py-1.5 rounded-xl font-bold transition cursor-pointer ${filtroEstadoServiciosEmpresa === st ? 'bg-navy-900 text-white' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'}">
               ${st === 'TODOS' ? `Todos (${serviciosEmp.length})` : st}
             </button>
@@ -6200,7 +6485,7 @@ function renderizarModulo04Servicios(main, empId) {
 
         <div class="relative max-w-md">
           <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-2.5"></i>
-          <input type="text" id="input-buscar-servicios-empresa" value="${filtroBusquedaServiciosEmpresa}" oninput="filtrarBusquedaServiciosEmpresa(this.value)" placeholder="Buscar por código, cliente, conductor o placa..." class="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-700 outline-none focus:ring-1 focus:ring-turquoise-500">
+          <input type="text" id="input-buscar-servicios-empresa" value="${filtroBusquedaServiciosEmpresa}" oninput="filtrarBusquedaServiciosEmpresa(this.value)" placeholder="Buscar por código, fecha, cliente, conductor o placa..." class="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-700 outline-none focus:ring-1 focus:ring-turquoise-500">
         </div>
       </div>
 
@@ -6211,19 +6496,24 @@ function renderizarModulo04Servicios(main, empId) {
             No se encontraron servicios registrados con el estado seleccionado.
           </div>
         ` : filtrados.map(s => {
+          const estLow = (s.estado || '').toLowerCase();
           const badgeClass = 
-            (s.estado || '').includes('ruta') || (s.estado || '').includes('tránsito') ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' :
+            estLow.includes('ruta') || estLow.includes('tránsito') || estLow.includes('carga') || estLow.includes('descarga') ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' :
             s.estado === 'Finalizado' ? 'bg-teal-100 text-teal-800 border border-teal-200' :
-            s.estado === 'Programado' ? 'bg-blue-100 text-blue-800 border border-blue-200' :
+            s.estado === 'Programado' || s.estado === 'Asignado' ? 'bg-blue-100 text-blue-800 border border-blue-200' :
             s.estado === 'Observado' ? 'bg-rose-100 text-rose-800 border border-rose-200' :
-            s.estado === 'Cancelado' ? 'bg-slate-200 text-slate-700 border border-slate-300' : 'bg-amber-100 text-amber-800 border border-amber-200';
+            s.estado === 'Cancelado' || s.estado === 'Anulado' ? 'bg-rose-100 text-rose-800 border border-rose-200' : 'bg-amber-100 text-amber-800 border border-amber-200';
+          const esRetirado = servicioEstaEliminado(s);
 
           return `
             <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-2xs space-y-4 flex flex-col justify-between hover:shadow-md transition">
               <div class="space-y-3">
-                <div class="flex items-center justify-between">
+                <div class="flex items-center justify-between gap-1.5">
                   <span class="font-mono font-black text-xs text-navy-900 bg-slate-100 px-2 py-0.5 rounded-lg">${s.cod_servicio}</span>
-                  <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${badgeClass}">${s.estado}</span>
+                  <div class="flex items-center space-x-1">
+                    ${esRetirado ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-200 text-slate-700">Histórico</span>` : ''}
+                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${badgeClass}">${s.estado}</span>
+                  </div>
                 </div>
 
                 <div>
@@ -6493,6 +6783,29 @@ function abrirModalDetalleServicioOficial(codServicio) {
           <div class="h-60 w-full rounded-2xl border border-slate-300 overflow-hidden relative bg-slate-100 shadow-inner">
             <iframe width="100%" height="100%" frameborder="0" scrolling="no" marginheight="0" marginwidth="0" src="https://maps.google.com/maps?q=${latReal},${lngReal}&hl=es&z=15&output=embed"></iframe>
           </div>
+        </div>
+
+        <!-- REGISTRO DE ETAPAS DEL SERVICIO (1 A 6) -->
+        <div class="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 text-xs space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-black text-navy-900 flex items-center space-x-1.5">
+              <i data-lucide="route" class="w-4 h-4 text-turquoise-600"></i>
+              <span>Seguimiento de Etapas del Servicio (1 a 6)</span>
+            </span>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-navy-900">${(s.etapas_registro || []).length} / 6</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            ${ETAPAS_OFICIALES_SERVICIO.map(et => {
+              const reg = (Array.isArray(s.etapas_registro) ? s.etapas_registro : []).find(r => r.id === et.id || r.orden === et.orden);
+              return `
+                <div class="p-2 rounded-xl border ${reg ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-white border-slate-200 text-slate-500'}">
+                  <div class="font-bold text-[11px]">${reg ? '✅' : `${et.orden}.`} ${et.nombre}</div>
+                  <div class="text-[10px] font-mono mt-0.5">${reg ? `🕒 ${reg.fecha_hora} • ${Number(reg.kilometraje || 0).toLocaleString()} km` : 'Pendiente'}</div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+          ${s.motivo_accion ? `<div class="text-[10px] text-slate-600 pt-1 border-t border-slate-200"><strong>Última acción administrativa:</strong> ${s.motivo_accion}</div>` : ''}
         </div>
 
         <!-- INCIDENCIAS Y OBSERVACIONES REPORTADAS POR EL CONDUCTOR -->
@@ -9021,6 +9334,41 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
       lucide.createIcons();
     }
 
+    function normalizarFechaExcelProg(v) {
+      if (v === undefined || v === null || v === "") return new Date().toISOString().slice(0, 10);
+      if (typeof v === "number" && v > 20000) {
+        const dt = new Date(Math.round((v - 25569) * 86400 * 1000));
+        return dt.toISOString().slice(0, 10);
+      }
+      const s = String(v).trim();
+      const mPe = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      if (mPe) return `${mPe[3]}-${mPe[2].padStart(2, '0')}-${mPe[1].padStart(2, '0')}`;
+      return s.slice(0, 10);
+    }
+
+    function normalizarHoraExcelProg(v, def = "08:00") {
+      if (v === undefined || v === null || v === "") return def;
+      if (typeof v === "number" && v >= 0 && v < 1) {
+        const totMin = Math.round(v * 24 * 60);
+        const hh = String(Math.floor(totMin / 60) % 24).padStart(2, "0");
+        const mm = String(totMin % 60).padStart(2, "0");
+        return `${hh}:${mm}`;
+      }
+      const m = String(v).trim().match(/(\d{1,2}:\d{2})/);
+      return m ? m[1].padStart(5, "0") : def;
+    }
+
+    function leerLibroExcelOCsv(arrayBuffer, fileName = "") {
+      const bytes = new Uint8Array(arrayBuffer);
+      const esCsv = String(fileName || "").toLowerCase().endsWith(".csv") || !(bytes[0] === 0x50 && bytes[1] === 0x4B) && !(bytes[0] === 0xD0 && bytes[1] === 0xCF);
+      if (esCsv && typeof TextDecoder !== "undefined") {
+        let txt = new TextDecoder("utf-8").decode(bytes);
+        if (txt.charCodeAt(0) === 0xFEFF) txt = txt.slice(1);
+        return XLSX.read(txt, { type: "string" });
+      }
+      return XLSX.read(bytes, { type: "array" });
+    }
+
     function procesarArchivoExcelProgramacion(event) {
       const file = event.target.files[0];
       if (!file) return;
@@ -9030,8 +9378,7 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
 
       reader.onload = function(e) {
         try {
-          const data = new Uint8Array(e.target.result);
-          const workbook = XLSX.read(data, { type: 'array' });
+          const workbook = leerLibroExcelOCsv(e.target.result, file.name);
           const firstSheetName = workbook.SheetNames[0];
           const worksheet = workbook.Sheets[firstSheetName];
           const jsonRows = XLSX.utils.sheet_to_json(worksheet, { defval: "" });
@@ -9041,52 +9388,147 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
             return;
           }
 
-          // Mapear encabezados flexibles (Español o mayúsculas)
-          rutasExcelCargadas = jsonRows.map((r, i) => {
-            const cliente = r.CLIENTE || r.Cliente || r.cliente || r['RAZON SOCIAL'] || r['Razón Social'] || "Cliente General";
-            const ruc = String(r.RUC || r.Ruc || r.ruc || "");
-            const origen = r.ORIGEN || r.Origen || r.origen || "Almacén Central Callao";
-            const destino = r.DESTINO || r.Destino || r.destino || r['PUNTO DE LLEGADA'] || "Planta Destino";
-            const tracto = String(r.TRACTO || r.Tracto || r.tracto || r.PLACA || "V7X-890").trim().toUpperCase();
-            const carreta = String(r.CARRETA || r.Carreta || r.carreta || "TC8-120").trim().toUpperCase();
-            const conductor = r.CONDUCTOR || r.Conductor || r.conductor || r.CHOFER || "";
-            const auxiliar = r.AUXILIAR || r.Auxiliar || r.auxiliar || "";
-            const fecha = String(r.FECHA || r.Fecha || r.fecha || new Date().toISOString().slice(0, 10));
+          // Normalizar nombres de columnas (18 columnas oficiales + alias heredados) y agrupar por Código de servicio
+          const gruposMap = new Map();
+          const codsAutoAsignados = [];
+          let filaEjemploOmitida = 0;
 
-            return {
-              fila: i + 1,
-              cliente: cliente,
-              ruc: ruc,
-              origen: origen,
-              destino: destino,
-              tracto: tracto,
-              carreta: carreta,
-              conductor: conductor,
-              auxiliar: auxiliar,
-              fecha: fecha
-            };
+          jsonRows.forEach((rawRow, idx) => {
+            const norm = {};
+            Object.keys(rawRow).forEach(k => {
+              const keyClean = String(k).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+              norm[keyClean] = rawRow[k];
+            });
+
+            const codRaw = String(norm.codigo_de_servicio || norm.codigo_servicio || norm.cod_servicio || norm.codigo || "").trim();
+            const rucRaw = String(norm.ruc || norm.ruc_cliente || "").trim();
+            const clienteRaw = String(norm.cliente || norm.razon_social || norm.empresa_solicitante || "").trim();
+
+            // Omitir fila de ejemplo de plantilla si el usuario olvidó borrarla
+            if (codRaw.toUpperCase() === "SRV-0001" && rucRaw === "20123456789" && clienteRaw.toUpperCase().includes("EMPRESA EJEMPLO")) {
+              filaEjemploOmitida++;
+              return;
+            }
+
+            const puntoCarga = String(norm.punto_de_carga || norm.origen || "").trim();
+            const puntoDescarga = String(norm.punto_de_descarga || norm.destino || norm.punto_de_llegada || "").trim();
+            if (!clienteRaw && !puntoCarga && !puntoDescarga && !codRaw) return;
+
+            const codFinal = codRaw || generarCodigoServicioCorrelativo(codsAutoAsignados);
+            if (!codRaw) codsAutoAsignados.push(codFinal);
+
+            const tipoOpRaw = String(norm.tipo_de_operacion || norm.tipo_operacion || "").trim();
+            const fechaCarga = normalizarFechaExcelProg(norm.fecha_de_carga || norm.fecha_carga || norm.fecha);
+            const horaCarga = normalizarHoraExcelProg(norm.hora_de_carga || norm.hora_carga || norm.hora, "08:00");
+            const fechaDescarga = normalizarFechaExcelProg(norm.fecha_de_descarga || norm.fecha_descarga || fechaCarga);
+            const horaDescarga = normalizarHoraExcelProg(norm.hora_de_descarga || norm.hora_descarga, "12:00");
+            const mercTipo = String(norm.tipo || norm.mercancia || "").trim();
+            const mercUnidad = String(norm.unidad_de_medida || norm.unidad || "TN").trim() || "TN";
+            const mercQty = Number(norm.qty || norm.cantidad || 0) || 0;
+            const tracto = String(norm.placa || norm.tracto || norm.placa_tracto || "").trim().toUpperCase();
+            const carreta = String(norm.carreta || norm.placa_carreta || "").trim().toUpperCase();
+            const conductor = String(norm.conductor || norm.chofer || "").trim();
+            const auxiliar = String(norm.auxiliar || norm.copiloto || "").trim();
+            const instrucciones = String(norm.instrucciones_operativas || norm.observaciones || norm.instrucciones || "").trim();
+
+            if (!gruposMap.has(codFinal)) {
+              const existente = (DB_LOCAL.servicios || []).find(s => String(s.cod_servicio || "").trim().toUpperCase() === codFinal.toUpperCase());
+              let accionExcel = "NUEVO";
+              if (existente) {
+                if (servicioEstaFinalizado(existente)) accionExcel = "OMITIDO_FINALIZADO";
+                else if (servicioEstaEliminado(existente)) accionExcel = "OMITIDO_ELIMINADO";
+                else accionExcel = "EXISTENTE";
+              } else if (leerServiciosEliminados().includes(codFinal)) {
+                accionExcel = "OMITIDO_ELIMINADO";
+              }
+
+              gruposMap.set(codFinal, {
+                cod_servicio: codFinal,
+                accion_excel: accionExcel,
+                cliente: clienteRaw || (existente ? existente.cliente : "Cliente General"),
+                ruc: rucRaw || (existente ? existente.ruc_cliente : ""),
+                tipos_operacion: tipoOpRaw ? tipoOpRaw.split(/[,;/]+/).map(x => x.trim()).filter(Boolean) : [],
+                puntos_carga: [],
+                puntos_descarga: [],
+                mercancias: [],
+                tracto: tracto || (existente ? existente.placa_tracto : "V7X-890"),
+                carreta: carreta || (existente ? existente.placa_carreta : ""),
+                conductor: conductor || (existente ? existente.conductor_nombre : ""),
+                auxiliar: auxiliar,
+                instrucciones: instrucciones,
+                fecha: fechaCarga,
+                hora: horaCarga
+              });
+            }
+
+            const g = gruposMap.get(codFinal);
+            if (tipoOpRaw) {
+              tipoOpRaw.split(/[,;/]+/).map(x => x.trim()).filter(Boolean).forEach(op => {
+                if (!g.tipos_operacion.includes(op)) g.tipos_operacion.push(op);
+              });
+            }
+            if (puntoCarga && !g.puntos_carga.some(p => p.origen.toLowerCase() === puntoCarga.toLowerCase() && p.fecha_carga === fechaCarga && p.hora_carga === horaCarga)) {
+              g.puntos_carga.push({ orden: g.puntos_carga.length + 1, origen: puntoCarga, fecha_carga: fechaCarga, hora_carga: horaCarga });
+            }
+            if (puntoDescarga && !g.puntos_descarga.some(p => p.destino.toLowerCase() === puntoDescarga.toLowerCase() && p.fecha_descarga === fechaDescarga && p.hora_descarga === horaDescarga)) {
+              g.puntos_descarga.push({ id: "DST-" + (g.puntos_descarga.length + 1), orden: g.puntos_descarga.length + 1, destino: puntoDescarga, nombre: puntoDescarga, fecha_descarga: fechaDescarga, hora_descarga: horaDescarga, estado: "PENDIENTE" });
+            }
+            if (mercTipo || mercQty > 0) {
+              g.mercancias.push({ tipo: mercTipo || "Carga General", unidad: mercUnidad, qty: mercQty });
+            }
+            if (tracto && !g.tracto) g.tracto = tracto;
+            if (carreta && !g.carreta) g.carreta = carreta;
+            if (conductor && !g.conductor) g.conductor = conductor;
+            if (auxiliar && !g.auxiliar) g.auxiliar = auxiliar;
+            if (instrucciones && !g.instrucciones) g.instrucciones = instrucciones;
           });
 
-          // Renderizar tabla previa
+          rutasExcelCargadas = Array.from(gruposMap.values());
+          if (rutasExcelCargadas.length === 0) {
+            mostrarToast(filaEjemploOmitida > 0 ? "Solo se detectó la fila de ejemplo; agrega tus servicios reales antes de importar" : "No se detectaron servicios válidos en el archivo", "warning");
+            return;
+          }
+
+          const cntNuevo = rutasExcelCargadas.filter(x => x.accion_excel === "NUEVO").length;
+          const cntExist = rutasExcelCargadas.filter(x => x.accion_excel === "EXISTENTE").length;
+          const cntOmit = rutasExcelCargadas.filter(x => x.accion_excel.startsWith("OMITIDO_")).length;
+
+          const lblRes = document.getElementById("lbl-resumen-clasificacion-excel");
+          if (lblRes) lblRes.textContent = `${cntNuevo} nuevo(s) • ${cntExist} existente(s) • ${cntOmit} omitido(s) (Finalizado/Eliminado)`;
+
+          // Renderizar tabla previa agrupada
           const tbody = document.getElementById("tbody-preview-excel-prog");
-          tbody.innerHTML = rutasExcelCargadas.map(r => `
-            <tr class="hover:bg-slate-50">
-              <td class="p-2 font-bold text-slate-400">${r.fila}</td>
-              <td class="p-2 font-bold text-navy-900 truncate max-w-[140px]">${r.cliente}</td>
-              <td class="p-2 text-slate-600 truncate max-w-[120px]">${r.origen}</td>
-              <td class="p-2 font-bold text-turquoise-800 truncate max-w-[120px]">${r.destino}</td>
-              <td class="p-2 font-mono text-[10px]">${r.tracto} / ${r.carreta}</td>
-              <td class="p-2 font-semibold truncate max-w-[120px]">${r.conductor || '<span class="text-amber-600 font-normal">Por asignar</span>'}</td>
-              <td class="p-2 text-slate-500 truncate max-w-[100px]">${r.auxiliar || '-'}</td>
-              <td class="p-2 font-mono text-[10px]">${r.fecha}</td>
-            </tr>
-          `).join('');
+          tbody.innerHTML = rutasExcelCargadas.map(r => {
+            const badgeAccion = r.accion_excel === "NUEVO"
+              ? `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">Nuevo</span>`
+              : r.accion_excel === "EXISTENTE"
+              ? `<span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[9px] font-bold">Actualizar (No duplica)</span>`
+              : r.accion_excel === "OMITIDO_FINALIZADO"
+              ? `<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[9px] font-bold">Omitido (Finalizado)</span>`
+              : `<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[9px] font-bold">Omitido (Eliminado)</span>`;
+            const cTxt = r.puntos_carga.map(p => p.origen).join(", ") || "-";
+            const dTxt = r.puntos_descarga.map(p => p.destino).join(", ") || "-";
+            return `
+              <tr class="hover:bg-slate-50 ${r.accion_excel.startsWith('OMITIDO_') ? 'opacity-60' : ''}">
+                <td class="p-2 font-mono font-bold text-navy-900">${r.cod_servicio}</td>
+                <td class="p-2">${badgeAccion}</td>
+                <td class="p-2 font-bold text-navy-900 truncate max-w-[130px]">${r.cliente}</td>
+                <td class="p-2 text-[10px]">
+                  <div><b>C (${r.puntos_carga.length}):</b> <span class="truncate inline-block max-w-[120px] align-bottom">${cTxt}</span></div>
+                  <div class="text-turquoise-800"><b>D (${r.puntos_descarga.length}):</b> <span class="truncate inline-block max-w-[120px] align-bottom">${dTxt}</span></div>
+                </td>
+                <td class="p-2 font-mono text-[10px]">${r.tracto}${r.carreta ? ' / ' + r.carreta : ''}</td>
+                <td class="p-2 font-semibold truncate max-w-[120px]">${r.conductor || '<span class="text-amber-600 font-normal">Por asignar</span>'}${r.auxiliar ? `<span class="block text-[9px] text-slate-400">Aux: ${r.auxiliar}</span>` : ''}</td>
+                <td class="p-2 font-mono text-[10px]">${r.fecha}</td>
+              </tr>
+            `;
+          }).join('');
 
           document.getElementById("lbl-filas-excel-count").textContent = rutasExcelCargadas.length;
           document.getElementById("cont-preview-excel-prog").classList.remove("hidden");
-          document.getElementById("btn-confirmar-excel-prog").disabled = false;
+          document.getElementById("btn-confirmar-excel-prog").disabled = (cntNuevo + cntExist) === 0;
 
-          mostrarToast(`✅ Se detectaron ${rutasExcelCargadas.length} rutas en el archivo Excel`, "success");
+          mostrarToast(`✅ ${rutasExcelCargadas.length} servicio(s) agrupados desde Excel (${cntNuevo} nuevos, ${cntExist} existentes, ${cntOmit} omitidos)`, "success");
         } catch(errXls) {
           console.error("Error al leer Excel:", errXls);
           mostrarToast("No se pudo interpretar el archivo Excel. Verifica el formato.", "error");
@@ -9099,99 +9541,205 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
     async function confirmarImportacionMasivaExcel() {
       if (!rutasExcelCargadas || rutasExcelCargadas.length === 0) return;
 
-      const cnds = DB_LOCAL.conductores.filter(c => !c.id_empresa || c.id_empresa === 'TODAS' || c.id_empresa === sesionActual.id_empresa);
-
-      mostrarToast(`Publicando ${rutasExcelCargadas.length} programaciones en Google Sheets...`, "info");
+      const cnds = (DB_LOCAL.conductores || []).filter(c => !c.id_empresa || c.id_empresa === 'TODAS' || !sesionActual || sesionActual.id_empresa === 'TODAS' || c.id_empresa === sesionActual.id_empresa);
+      const empId = (sesionActual && sesionActual.id_empresa && sesionActual.id_empresa !== 'TODAS') ? sesionActual.id_empresa : 'TRP-001';
+      let creados = 0, actualizados = 0, omitidos = 0;
 
       for (let i = 0; i < rutasExcelCargadas.length; i++) {
-        const r = rutasExcelCargadas[i];
-        const cod = "SRV-" + new Date().getFullYear() + "-" + Math.floor(1000 + Math.random() * 9000);
-
-        // Encontrar conductor por nombre si coincide
-        let cFound = cnds.find(c => r.conductor && c.nombre.toLowerCase().includes(r.conductor.toLowerCase()));
-        if (!cFound) {
-          cFound = cnds[i % cnds.length] || { id_conductor: "CND-001", nombre: r.conductor || "Conductor Asignado" };
+        const g = rutasExcelCargadas[i];
+        if (g.accion_excel === "OMITIDO_FINALIZADO" || g.accion_excel === "OMITIDO_ELIMINADO") {
+          omitidos++;
+          continue;
         }
 
-        const srv = {
-          cod_servicio: cod,
-          id_empresa: sesionActual ? sesionActual.id_empresa : 'TRP-001',
-          cliente: r.cliente,
-          ruc_cliente: r.ruc,
-          id_conductor: cFound.id_conductor,
-          conductor_nombre: cFound.nombre,
-          conductor_dni: cFound.dni || "",
-          conductor_licencia: cFound.licencia || "",
-          auxiliar: r.auxiliar,
-          placa_tracto: r.tracto || "V7X-890",
-          placa_carreta: r.carreta || "TC8-120",
-          origen: r.origen,
-          cantidad_destinos: 1,
-          parada_actual: r.destino,
-          paradas: [{ id: "DST-1", orden: 1, nombre: r.destino, estado: "PENDIENTE" }],
-          estado: "Programado",
-          alerta_retraso: "A TIEMPO",
-          km_inicial: 148500,
-          km_final: null,
-          fecha_programada: r.fecha,
-          hora_programada: "08:00",
-          instrucciones: "Cargado masivamente por Excel",
-          eventos: [],
-          evidencias: []
-        };
+        const cFound = g.conductor
+          ? cnds.find(c => c.nombre && (c.nombre.toLowerCase().includes(g.conductor.toLowerCase()) || g.conductor.toLowerCase().includes(c.nombre.toLowerCase())))
+          : null;
+        const cargasFinal = g.puntos_carga.length > 0 ? g.puntos_carga : [{ orden: 1, origen: "Almacén Central", fecha_carga: g.fecha, hora_carga: g.hora || "08:00" }];
+        const descargasFinal = g.puntos_descarga.length > 0 ? g.puntos_descarga : [{ id: "DST-1", orden: 1, destino: "Destino Principal", nombre: "Destino Principal", fecha_descarga: g.fecha, hora_descarga: "12:00", estado: "PENDIENTE" }];
+        const origenPrincipal = cargasFinal[0].origen;
+        const destinoPrincipal = descargasFinal[0].destino;
+        const fechaCita = `${descargasFinal[0].fecha_descarga || g.fecha} ${descargasFinal[0].hora_descarga || ''}`.trim();
 
-        DB_LOCAL.servicios.unshift(srv);
+        const srvExist = (DB_LOCAL.servicios || []).find(s => String(s.cod_servicio || "").trim().toUpperCase() === g.cod_servicio.toUpperCase());
+        let srvTarget = srvExist;
+
+        if (srvExist) {
+          if (servicioEstaFinalizado(srvExist) || servicioEstaEliminado(srvExist)) {
+            omitidos++;
+            continue;
+          }
+          srvExist.cliente = g.cliente || srvExist.cliente;
+          if (g.ruc) srvExist.ruc_cliente = g.ruc;
+          if (g.tipos_operacion.length > 0) srvExist.tipo_operacion = g.tipos_operacion;
+          if (cFound) {
+            srvExist.id_conductor = cFound.id_conductor;
+            srvExist.conductor_nombre = cFound.nombre;
+            srvExist.conductor_dni = cFound.dni || srvExist.conductor_dni;
+          } else if (g.conductor) {
+            srvExist.conductor_nombre = g.conductor;
+          }
+          if (g.auxiliar) srvExist.auxiliar = g.auxiliar;
+          if (g.tracto) srvExist.placa_tracto = g.tracto;
+          if (g.carreta !== undefined) srvExist.placa_carreta = g.carreta;
+          srvExist.origen = origenPrincipal;
+          srvExist.destino = destinoPrincipal;
+          srvExist.parada_actual = destinoPrincipal;
+          srvExist.puntos_carga = cargasFinal;
+          srvExist.puntos_descarga = descargasFinal;
+          srvExist.paradas = descargasFinal;
+          srvExist.cantidad_destinos = descargasFinal.length;
+          if (g.mercancias.length > 0) srvExist.mercancias = g.mercancias;
+          if (g.instrucciones) srvExist.instrucciones = g.instrucciones;
+          srvExist.fecha_programada = g.fecha;
+          srvExist.hora_programada = g.hora || "08:00";
+          srvExist.fecha_cita = fechaCita;
+          srvExist._localUpdatedAt = Date.now();
+          registrarAuditoriaProgramacion(g.cod_servicio, 'Actualización desde Excel', `Agrupado sin duplicar (${cargasFinal.length} carga(s), ${descargasFinal.length} descarga(s)).`);
+          actualizados++;
+        } else {
+          const ahora = new Date();
+          srvTarget = {
+            cod_servicio: g.cod_servicio,
+            id_empresa: empId,
+            cliente: g.cliente,
+            ruc_cliente: g.ruc,
+            tipo_operacion: g.tipos_operacion,
+            id_conductor: cFound ? cFound.id_conductor : "",
+            conductor_nombre: cFound ? cFound.nombre : (g.conductor || "Sin asignar"),
+            conductor_dni: cFound ? (cFound.dni || "") : "",
+            conductor_licencia: cFound ? (cFound.licencia || "") : "",
+            auxiliar: g.auxiliar,
+            placa_tracto: g.tracto || "V7X-890",
+            placa_carreta: g.carreta || "",
+            origen: origenPrincipal,
+            destino: destinoPrincipal,
+            cantidad_destinos: descargasFinal.length,
+            parada_actual: destinoPrincipal,
+            puntos_carga: cargasFinal,
+            puntos_descarga: descargasFinal,
+            paradas: descargasFinal,
+            mercancias: g.mercancias,
+            estado: "Programado",
+            alerta_retraso: "A TIEMPO",
+            km_inicial: 148500,
+            km_actual: 148500,
+            km_final: null,
+            fecha_programada: g.fecha,
+            hora_programada: g.hora || "08:00",
+            fecha_registro: ahora.toLocaleDateString('es-PE'),
+            hora_registro: ahora.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', hour12: false }),
+            fecha_cita: fechaCita,
+            instrucciones: g.instrucciones || "Importado desde Excel",
+            _localUpdatedAt: Date.now(),
+            etapas_registro: [],
+            eventos: [],
+            eventos_historial: [],
+            evidencias: []
+          };
+          DB_LOCAL.servicios.unshift(srvTarget);
+          registrarAuditoriaProgramacion(g.cod_servicio, 'Programación Excel', `Registrado desde Excel (${cargasFinal.length} carga(s), ${descargasFinal.length} descarga(s)).`);
+          creados++;
+        }
 
         const payloadAsignar = {
           action: "supervisor/asignar_ruta",
-          cod_servicio: cod,
-          id_empresa: srv.id_empresa,
-          cliente_razon_social: srv.cliente,
-          cliente_ruc: srv.ruc_cliente,
-          id_conductor: srv.id_conductor,
-          placa_tracto: srv.placa_tracto,
-          placa_carreta: srv.placa_carreta,
-          origen: srv.origen,
-          parada_actual: srv.parada_actual,
-          destinos: [{ id: "DST-1", punto_llegada: srv.parada_actual, orden: 1 }],
-          estado: "Programado",
-          km_inicial: 148500,
-          fecha_programada: srv.fecha_programada,
-          hora_programada: "08:00",
-          instrucciones: "Importado desde Excel",
-          auxiliar: srv.auxiliar
+          cod_servicio: srvTarget.cod_servicio,
+          id_empresa: srvTarget.id_empresa,
+          cliente_razon_social: srvTarget.cliente,
+          cliente_ruc: srvTarget.ruc_cliente,
+          tipo_operacion: srvTarget.tipo_operacion || [],
+          id_conductor: srvTarget.id_conductor,
+          placa_tracto: srvTarget.placa_tracto,
+          placa_carreta: srvTarget.placa_carreta,
+          origen: srvTarget.origen,
+          parada_actual: srvTarget.parada_actual,
+          destinos: descargasFinal.map(d => ({ id: d.id, punto_llegada: d.destino, orden: d.orden })),
+          puntos_carga: cargasFinal,
+          puntos_descarga: descargasFinal,
+          mercancias: srvTarget.mercancias || [],
+          estado: srvTarget.estado,
+          km_inicial: srvTarget.km_inicial || 148500,
+          fecha_programada: srvTarget.fecha_programada,
+          hora_programada: srvTarget.hora_programada || "08:00",
+          fecha_registro: srvTarget.fecha_registro,
+          hora_registro: srvTarget.hora_registro,
+          fecha_cita: srvTarget.fecha_cita,
+          instrucciones: srvTarget.instrucciones,
+          auxiliar: srvTarget.auxiliar
         };
 
+        const colaFiltrada = leerPendientes().filter(item => !(item && item.payload && item.payload.cod_servicio === srvTarget.cod_servicio && /^supervisor\//.test(String(item.payload.action || ''))));
+        guardarPendientes(colaFiltrada);
         encolarPendiente(payloadAsignar);
       }
 
       guardarBaseDatosLocal();
       enviarPendientesNube().then(() => {
         ejecutarSincronizacionBidireccional(false);
-      });
+      }).catch(() => {});
 
-      notificarCambioRealtime({ tipo: "PROGRAMACION_MASIVA_EXCEL", count: rutasExcelCargadas.length });
+      notificarCambioRealtime({ tipo: "PROGRAMACION_MASIVA_EXCEL", count: creados + actualizados });
 
       cerrarModal("modal-supervisor-importar-excel");
-      mostrarToast(`✅ ${rutasExcelCargadas.length} rutas programadas y publicadas exitosamente desde Excel`, "success");
+      mostrarToast(`✅ Excel procesado: ${creados} nuevo(s), ${actualizados} actualizado(s), ${omitidos} omitido(s) (Finalizado/Eliminado).`, "success");
       mostrarSeccionSupervisor('programacion');
     }
 
-    // DESCARGAR PLANTILLA EXCEL
+    // DESCARGAR PLANTILLA OFICIAL DE PROGRAMACIÓN (.xlsx con hoja Programacion + Indicaciones)
     function descargarPlantillaExcelProgramacion() {
+      if (typeof XLSX === 'undefined') {
+        mostrarToast("Librería Excel cargando, intenta en un segundo", "error");
+        return;
+      }
       const wb = XLSX.utils.book_new();
-      const headers = [
-        ["CLIENTE", "RUC", "FECHA", "HORA", "ORIGEN", "DESTINO", "TRACTO", "CARRETA", "CONDUCTOR", "AUXILIAR", "OBSERVACIONES"],
-        ["Aceros Arequipa S.A.", "20100138137", new Date().toISOString().slice(0, 10), "07:30", "Almacén Central Callao", "Planta Pisco - Km 240 Panamericana Sur", "V7X-890", "TC8-120", "Juan Carlos Pérez", "Pedro Ramírez", "Mercadería asegurada con fajas"],
-        ["Minera Chinalco Perú S.A.", "20519343734", new Date().toISOString().slice(0, 10), "06:00", "Puerto Callao APM Terminals", "Planta Toromocho - Morococha", "T3B-891", "C1M-552", "Raúl Mendoza Díaz", "Luis Alarcón", "Ingreso con pase minero y EPP"]
+      const progRows = [
+        [
+          "Código de servicio", "RUC", "Cliente", "Tipo de operación",
+          "Punto de carga", "Fecha de carga", "Hora de carga",
+          "Punto de descarga", "Fecha de descarga", "Hora de descarga",
+          "Tipo", "Unidad de medida", "Qty",
+          "Placa", "Carreta", "Conductor", "Auxiliar", "Instrucciones operativas"
+        ],
+        [
+          "SRV-0001", "20123456789", "EMPRESA EJEMPLO S.A.C.", "Local",
+          "Callao - Muelle Sur", "2026-11-30", "08:00:00",
+          "Lima - Ate, Almacén Central", "2026-11-30", "14:00:00",
+          "Contenedor 40'", "TN", 25,
+          "ABC-123", "XYZ-789", "Juan Pérez", "Luis Gómez", "Coordinar ingreso con seguridad. Llevar EPP completo."
+        ]
+      ];
+      const wsProg = XLSX.utils.aoa_to_sheet(progRows);
+      wsProg['!cols'] = [
+        { wch: 18 }, { wch: 14 }, { wch: 28 }, { wch: 18 },
+        { wch: 26 }, { wch: 14 }, { wch: 14 },
+        { wch: 28 }, { wch: 16 }, { wch: 15 },
+        { wch: 18 }, { wch: 17 }, { wch: 8 },
+        { wch: 12 }, { wch: 12 }, { wch: 20 }, { wch: 18 }, { wch: 42 }
       ];
 
-      const ws = XLSX.utils.aoa_to_sheet(headers);
-      ws['!cols'] = [
-        { wch: 28 }, { wch: 14 }, { wch: 12 }, { wch: 8 }, { wch: 26 }, { wch: 32 }, { wch: 12 }, { wch: 12 }, { wch: 22 }, { wch: 18 }, { wch: 32 }
+      const indicacionesRows = [
+        ["Campo", "Indicación"],
+        ["Código de servicio", "Identificador único del servicio (texto)."],
+        ["RUC", "11 dígitos, sin guiones ni espacios."],
+        ["Cliente", "Razón social del cliente."],
+        ["Tipo de operación", "Lista: Local, Provincia, Oriente."],
+        ["Punto de carga / descarga", "Nombre o dirección del lugar."],
+        ["Fecha de carga / descarga", "Formato dd/mm/aaaa."],
+        ["Hora de carga / descarga", "Formato 24 h hh:mm."],
+        ["Tipo", "Tipo de carga (lista)."],
+        ["Unidad de medida", "TN, KG, Unidad, Pallet, Contenedor, M3."],
+        ["Qty", "Cantidad numérica mayor a 0."],
+        ["Placa / Carreta", "Formato ABC-123."],
+        ["Conductor / Auxiliar", "Nombres y apellidos."],
+        ["Instrucciones operativas", "Texto libre con indicaciones para la operación."],
+        ["Importante", "Elimina la fila de ejemplo (fila 2) antes de subir el archivo. No cambies el orden ni los nombres de las columnas."]
       ];
+      const wsInd = XLSX.utils.aoa_to_sheet(indicacionesRows);
+      wsInd['!cols'] = [{ wch: 28 }, { wch: 85 }];
 
-      XLSX.utils.book_append_sheet(wb, ws, "Programacion_Rutas");
+      XLSX.utils.book_append_sheet(wb, wsProg, "Programacion");
+      XLSX.utils.book_append_sheet(wb, wsInd, "Indicaciones");
       XLSX.writeFile(wb, "Plantilla_Programacion_NexaRuta.xlsx");
       mostrarToast("Plantilla oficial descargada (.xlsx)", "success");
     }
@@ -10906,6 +11454,7 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
           id_evidencia: idEvd,
           id_empresa: srv ? srv.id_empresa : (sesionActual ? sesionActual.id_empresa : "TRP-001"),
           cod_servicio: codServicio,
+          etapa_id: (srv && Array.isArray(srv.etapas_registro) && srv.etapas_registro.length > 0) ? srv.etapas_registro[srv.etapas_registro.length - 1].id : "",
           parada: parada,
           tipo_evidencia: tipo,
           conductor: srv ? srv.conductor_nombre : (sesionActual ? sesionActual.nombre : "Conductor"),
@@ -11069,6 +11618,18 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
           srv.km_final = valor;
           srv.km_actual = valor;
           srv.estado = "Finalizado";
+          srv.hora_fin = fechaHora;
+          srv._localUpdatedAt = Date.now();
+          srv.etapas_registro = Array.isArray(srv.etapas_registro) ? srv.etapas_registro : [];
+          if (!srv.etapas_registro.some(r => r.id === "fin_ruta" || r.orden === 6)) {
+            srv.etapas_registro.push({
+              id: "fin_ruta",
+              orden: 6,
+              nombre: "Fin de ruta",
+              fecha_hora: fechaHora,
+              kilometraje: valor
+            });
+          }
         } else {
           // ACTUAL / EN RUTA
           srv.km_actual = valor;
@@ -11436,6 +11997,118 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
       if (srv) abrirDetalleServicioConductor(srv.cod_servicio);
     }
 
+    function registrarEtapaServicioConductor(codServicio, etapaId) {
+      const srv = (DB_LOCAL.servicios || []).find(s => s.cod_servicio === codServicio);
+      const etapa = ETAPAS_OFICIALES_SERVICIO.find(e => e.id === etapaId);
+      if (!srv || !etapa) return;
+
+      if (servicioEstaFinalizado(srv)) {
+        mostrarToast("Este servicio ya está FINALIZADO.", "info");
+        return;
+      }
+
+      srv.etapas_registro = Array.isArray(srv.etapas_registro) ? srv.etapas_registro : [];
+      if (srv.etapas_registro.some(r => r.id === etapa.id || r.orden === etapa.orden)) {
+        mostrarToast(`La etapa "${etapa.nombre}" ya fue registrada.`, "info");
+        return;
+      }
+
+      let kmReg = Number(srv.km_actual || srv.km_inicial || 148500);
+      if (etapa.id === "fin_ruta") {
+        const kmIniBase = Number(srv.km_inicial || kmReg || 0);
+        const kmSugerido = srv.km_final ? Number(srv.km_final) : Math.max(kmReg, kmIniBase);
+        const entrada = prompt(`Registrar FIN DE RUTA para ${codServicio}.\nIngresa el kilometraje final del vehículo (km):`, String(kmSugerido));
+        if (entrada === null) return;
+        const kmVal = Number(entrada);
+        if (isNaN(kmVal) || kmVal <= 0 || (kmIniBase > 0 && kmVal < kmIniBase)) {
+          mostrarToast(`Kilometraje final inválido (debe ser >= ${kmIniBase} km).`, "error");
+          return;
+        }
+        kmReg = kmVal;
+        srv.km_final = kmVal;
+        srv.km_actual = kmVal;
+      } else if (etapa.id === "inicio_ruta") {
+        const entradaIni = prompt(`Registrar INICIO DE RUTA para ${codServicio}.\nConfirma el kilometraje inicial (km):`, String(srv.km_inicial || kmReg || 148500));
+        if (entradaIni === null) return;
+        const kmVal = Number(entradaIni);
+        if (isNaN(kmVal) || kmVal <= 0) {
+          mostrarToast("Kilometraje inicial inválido.", "error");
+          return;
+        }
+        kmReg = kmVal;
+        srv.km_inicial = kmVal;
+        srv.km_actual = kmVal;
+      }
+
+      const fechaHora = new Date().toLocaleString("es-PE", { timeZone: "America/Lima" });
+      srv.etapas_registro.push({
+        id: etapa.id,
+        orden: etapa.orden,
+        nombre: etapa.nombre,
+        fecha_hora: fechaHora,
+        kilometraje: kmReg
+      });
+
+      if (etapa.id === "inicio_ruta" && !srv.hora_inicio) srv.hora_inicio = fechaHora;
+      if (etapa.id === "fin_ruta") srv.hora_fin = fechaHora;
+      srv.estado = etapa.estado;
+      srv._localUpdatedAt = Date.now();
+
+      srv.eventos_historial = Array.isArray(srv.eventos_historial) ? srv.eventos_historial : [];
+      srv.eventos_historial.unshift({
+        fecha_hora: fechaHora,
+        evento: `ETAPA ${etapa.orden}/6: ${etapa.nombre}`,
+        odometro: kmReg,
+        ubicacion: srv.parada_actual || srv.origen || "En ruta",
+        observacion: `Registrado automáticamente por conductor (${etapa.nombre})`
+      });
+
+      const cnd = (DB_LOCAL.conductores || []).find(c => c.id_conductor === srv.id_conductor);
+      if (cnd) {
+        cnd.estado = etapa.id === "fin_ruta" ? "Disponible" : etapa.estado;
+        cnd.ultima_actualizacion = `${etapa.nombre} • ${fechaHora}`;
+      }
+
+      guardarBaseDatosLocal();
+      registrarEventoAuditoria(
+        etapa.id === "fin_ruta" ? "SERVICIO_FINALIZADO" : "ETAPA_SERVICIO",
+        `${codServicio}: ${etapa.nombre} (${kmReg.toLocaleString()} km)`,
+        "Servicios"
+      );
+
+      const payloadEtapa = {
+        action: "conductor/reportar_avance",
+        token: sesionActual ? sesionActual.token : "",
+        cod_servicio: codServicio,
+        id_empresa: srv.id_empresa || "TRP-001",
+        nuevo_estado: srv.estado,
+        id_conductor: srv.id_conductor || "",
+        parada: srv.parada_actual || "Ruta",
+        observacion: `Etapa ${etapa.orden}/6: ${etapa.nombre} (${kmReg} km)`,
+        fecha_hora: fechaHora,
+        km_inicial: srv.km_inicial,
+        km_final: srv.km_final || "",
+        etapas_registro: srv.etapas_registro
+      };
+      encolarPendiente(payloadEtapa);
+      enviarPendientesNube().catch(() => {});
+
+      notificarCambioRealtime({
+        tipo: etapa.id === "fin_ruta" ? "SERVICIO_FINALIZADO" : "ESTADO_VIAJE",
+        codServicio: codServicio,
+        nuevoEstado: srv.estado,
+        idConductor: srv.id_conductor
+      });
+
+      if (etapa.id === "fin_ruta") {
+        mostrarToast(`🏁 Fin de ruta registrado. Servicio ${codServicio} pasó a FINALIZADO y se conserva completo en 04. Servicios.`, "success");
+        abrirPortalConductor();
+      } else {
+        mostrarToast(`✅ Etapa ${etapa.orden}/6 registrada: ${etapa.nombre}`, "success");
+        abrirDetalleServicioConductor(codServicio);
+      }
+    }
+
     function abrirSelectorEstadoOperativo(codServicio) {
       const srv = DB_LOCAL.servicios.find(s => s.cod_servicio === codServicio);
       if (!srv) return;
@@ -11486,6 +12159,15 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
       }
 
       srv.estado = nuevoEstado;
+      srv._localUpdatedAt = Date.now();
+      if (nuevoEstado === "Finalizado") {
+        const fh = new Date().toLocaleString("es-PE", { timeZone: "America/Lima" });
+        srv.hora_fin = fh;
+        srv.etapas_registro = Array.isArray(srv.etapas_registro) ? srv.etapas_registro : [];
+        if (!srv.etapas_registro.some(r => r.id === "fin_ruta" || r.orden === 6)) {
+          srv.etapas_registro.push({ id: "fin_ruta", orden: 6, nombre: "Fin de ruta", fecha_hora: fh, kilometraje: srv.km_final || srv.km_actual || srv.km_inicial || 0 });
+        }
+      }
 
       const cnd = DB_LOCAL.conductores.find(c => c.id_conductor === srv.id_conductor);
       if (cnd) {

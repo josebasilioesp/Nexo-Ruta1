@@ -426,10 +426,13 @@ function procesarApiGetInterno(params) {
     return jsonResponse({ status: 'OK', mensaje: 'Registro guardado en Google Sheets con éxito' });
   }
 
-  if (action === 'supervisor/asignar_ruta' || action === 'supervisor/asignar_servicio' || action === 'supervisor/modificar_programacion' || action === 'supervisor/crear_programacion' || action === 'supervisor/anular_servicio') {
+  if (action === 'supervisor/asignar_ruta' || action === 'supervisor/asignar_servicio' || action === 'supervisor/modificar_programacion' || action === 'supervisor/crear_programacion' || action === 'supervisor/anular_servicio' || action === 'supervisor/reactivar_servicio' || action === 'supervisor/eliminar_logico_servicio') {
     let payload = params;
     if (params.data) {
       try { payload = JSON.parse(params.data); } catch(e) {}
+    }
+    if (action === 'supervisor/eliminar_logico_servicio') {
+      return jsonResponse(eliminarLogicoServicioDirecto(payload));
     }
     return jsonResponse(asignarServicioDirecto(payload));
   }
@@ -503,13 +506,26 @@ function actualizarEstadoOperativoDirecto(payload) {
   const sheetSrv = ss.getSheetByName("Servicios");
   if (!sheetSrv) return { status: "ERROR", mensaje: "Hoja Servicios no encontrada" };
 
-  const cod = payload.cod_servicio;
+  const headers = asegurarColumnasServicios(sheetSrv);
+  const col = function(nombre) { return headers.indexOf(nombre) + 1; };
+
+  const cod = String(payload.cod_servicio || "").trim();
   const nuevoEst = payload.nuevo_estado;
   const data = sheetSrv.getDataRange().getValues();
 
   for (let i = 1; i < data.length; i++) {
-    if (data[i][0] === cod) {
-      sheetSrv.getRange(i + 1, 11).setValue(nuevoEst);
+    if (String(data[i][0] || "").trim() === cod) {
+      if (nuevoEst) sheetSrv.getRange(i + 1, 11).setValue(nuevoEst);
+      if (payload.parada) sheetSrv.getRange(i + 1, 10).setValue(payload.parada);
+      if (payload.km_inicial !== undefined && payload.km_inicial !== "" && payload.km_inicial !== null) {
+        sheetSrv.getRange(i + 1, 13).setValue(payload.km_inicial);
+      }
+      if (payload.km_final !== undefined && payload.km_final !== "" && payload.km_final !== null) {
+        sheetSrv.getRange(i + 1, 14).setValue(payload.km_final);
+      }
+      if (payload.etapas_registro && col('ETAPAS_JSON') > 0) {
+        sheetSrv.getRange(i + 1, col('ETAPAS_JSON')).setValue(JSON.stringify(payload.etapas_registro));
+      }
       break;
     }
   }
@@ -525,7 +541,7 @@ function actualizarEstadoOperativoDirecto(payload) {
       nuevoEst || "",
       payload.parada || "Ruta",
       payload.observacion || "Reporte operativo",
-      obtenerFechaHoraPeru(),
+      payload.fecha_hora || obtenerFechaHoraPeru(),
       obtenerFechaHoraPeru(),
       "APP_MOVIL"
     ]);
@@ -679,7 +695,7 @@ function procesarSyncBidireccional(payload) {
 }
 
 function asegurarColumnasServicios(sheetSrv) {
-  const faltan = ['TIPO_OPERACION', 'FECHA_REGISTRO', 'HORA_REGISTRO', 'FECHA_CITA', 'PUNTOS_CARGA_JSON', 'PUNTOS_DESCARGA_JSON', 'MERCANCIAS_JSON'];
+  const faltan = ['TIPO_OPERACION', 'FECHA_REGISTRO', 'HORA_REGISTRO', 'FECHA_CITA', 'PUNTOS_CARGA_JSON', 'PUNTOS_DESCARGA_JSON', 'MERCANCIAS_JSON', 'ETAPAS_JSON', 'ELIMINADO', 'MOTIVO_ACCION'];
   const lastCol = Math.max(sheetSrv.getLastColumn(), 1);
   const headers = sheetSrv.getRange(1, 1, 1, lastCol).getValues()[0].map(String);
   faltan.forEach(function(h) {
@@ -709,6 +725,7 @@ function asignarServicioDirecto(payload) {
   const cargasJson = payload.puntos_carga ? JSON.stringify(payload.puntos_carga) : "";
   const descargasJson = payload.puntos_descarga ? JSON.stringify(payload.puntos_descarga) : "";
   const mercJson = payload.mercancias ? JSON.stringify(payload.mercancias) : "";
+  const etapasJson = payload.etapas_registro ? JSON.stringify(payload.etapas_registro) : "";
 
   // Validar si ya existía para actualizar todos los campos en vez de duplicar
   const data = sheetSrv.getDataRange().getValues();
@@ -732,6 +749,9 @@ function asignarServicioDirecto(payload) {
       if (cargasJson && col('PUNTOS_CARGA_JSON') > 0) sheetSrv.getRange(i + 1, col('PUNTOS_CARGA_JSON')).setValue(cargasJson);
       if (descargasJson && col('PUNTOS_DESCARGA_JSON') > 0) sheetSrv.getRange(i + 1, col('PUNTOS_DESCARGA_JSON')).setValue(descargasJson);
       if (mercJson && col('MERCANCIAS_JSON') > 0) sheetSrv.getRange(i + 1, col('MERCANCIAS_JSON')).setValue(mercJson);
+      if (etapasJson && col('ETAPAS_JSON') > 0) sheetSrv.getRange(i + 1, col('ETAPAS_JSON')).setValue(etapasJson);
+      if (payload.eliminado !== undefined && col('ELIMINADO') > 0) sheetSrv.getRange(i + 1, col('ELIMINADO')).setValue(payload.eliminado ? "SI" : "NO");
+      if (payload.motivo_accion !== undefined && col('MOTIVO_ACCION') > 0) sheetSrv.getRange(i + 1, col('MOTIVO_ACCION')).setValue(payload.motivo_accion);
       return { status: "OK", cod_servicio: codServicio, mensaje: "Programación modificada y actualizada en Google Sheets con éxito" };
     }
   }
@@ -750,7 +770,7 @@ function asignarServicioDirecto(payload) {
   fila[10] = payload.estado || "Programado";
   fila[11] = "A TIEMPO";
   fila[12] = payload.km_inicial || 148500;
-  fila[13] = "";
+  fila[13] = payload.km_final || "";
   fila[14] = payload.fecha_programada || obtenerFechaHoraPeru().substring(0, 10);
   fila[15] = payload.hora_programada || "08:00";
   fila[16] = "";
@@ -766,10 +786,31 @@ function asignarServicioDirecto(payload) {
   setCol('PUNTOS_CARGA_JSON', cargasJson);
   setCol('PUNTOS_DESCARGA_JSON', descargasJson);
   setCol('MERCANCIAS_JSON', mercJson);
+  setCol('ETAPAS_JSON', etapasJson);
+  setCol('ELIMINADO', payload.eliminado ? "SI" : "NO");
+  setCol('MOTIVO_ACCION', payload.motivo_accion || "");
 
   sheetSrv.appendRow(fila);
 
   return { status: "OK", cod_servicio: codServicio, mensaje: "Programación creada y publicada en Google Sheets con éxito" };
+}
+
+function eliminarLogicoServicioDirecto(payload) {
+  const ss = obtenerSpreadsheet();
+  const sheetSrv = ss.getSheetByName("Servicios");
+  if (!sheetSrv) return { status: "ERROR", mensaje: "Hoja Servicios no encontrada" };
+  const headers = asegurarColumnasServicios(sheetSrv);
+  const col = function(nombre) { return headers.indexOf(nombre) + 1; };
+  const cod = String(payload.cod_servicio || "").trim();
+  const data = sheetSrv.getDataRange().getValues();
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0] || "").trim() === cod) {
+      if (col('ELIMINADO') > 0) sheetSrv.getRange(i + 1, col('ELIMINADO')).setValue("SI");
+      if (payload.motivo_accion !== undefined && col('MOTIVO_ACCION') > 0) sheetSrv.getRange(i + 1, col('MOTIVO_ACCION')).setValue(payload.motivo_accion);
+      return { status: "OK", cod_servicio: cod, mensaje: "Programación retirada operativamente conservando su historial en Google Sheets" };
+    }
+  }
+  return { status: "OK", cod_servicio: cod, mensaje: "Registro retirado localmente conservando historial" };
 }
 
 
@@ -1071,7 +1112,7 @@ function doPost(e) {
   try {
     const p = JSON.parse(e.postData.contents);
     accion = p.action;
-    conEscritura = !!(p.nuevoUsuario || p.nuevoConductor || p.actualizacionEstado || p.actualizacionGps || accion === 'supervisor/asignar_ruta' || accion === 'supervisor/modificar_programacion' || accion === 'supervisor/crear_programacion' || accion === 'supervisor/anular_servicio' || accion === 'supervisor/eliminar_servicio' || accion === 'supervisor/cancelar_servicio');
+    conEscritura = !!(p.nuevoUsuario || p.nuevoConductor || p.actualizacionEstado || p.actualizacionGps || accion === 'supervisor/asignar_ruta' || accion === 'supervisor/modificar_programacion' || accion === 'supervisor/crear_programacion' || accion === 'supervisor/anular_servicio' || accion === 'supervisor/reactivar_servicio' || accion === 'supervisor/eliminar_logico_servicio' || accion === 'supervisor/eliminar_servicio' || accion === 'supervisor/cancelar_servicio');
   } catch (err) {}
   const soloLectura = (accion === 'sistema/ping' || accion === 'auth/login' || (accion === 'sistema/sync_bidireccional' && !conEscritura));
   return soloLectura ? doPostInterno(e) : conBloqueo(function() { return doPostInterno(e); });
@@ -1091,8 +1132,12 @@ function doPostInterno(e) {
       return jsonResponse({ status: "OK", mensaje: "Conexión exitosa con Nexa Ruta Backend", version: "2026.1" });
     }
 
-    if (action === "supervisor/asignar_ruta" || action === "supervisor/asignar_servicio" || action === "supervisor/modificar_programacion" || action === "supervisor/crear_programacion" || action === "supervisor/anular_servicio") {
+    if (action === "supervisor/asignar_ruta" || action === "supervisor/asignar_servicio" || action === "supervisor/modificar_programacion" || action === "supervisor/crear_programacion" || action === "supervisor/anular_servicio" || action === "supervisor/reactivar_servicio") {
       return jsonResponse(asignarServicioDirecto(payload));
+    }
+
+    if (action === "supervisor/eliminar_logico_servicio") {
+      return jsonResponse(eliminarLogicoServicioDirecto(payload));
     }
 
     if (action === "supervisor/eliminar_servicio" || action === "supervisor/cancelar_servicio") {
