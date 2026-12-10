@@ -582,6 +582,7 @@ function obtenerDatosCompletosSync() {
     empresas: getSheetData('Empresas'),
     usuarios: getSheetData('Usuarios'),
     conductores: getSheetData('Conductores'),
+    unidades: getSheetData('Unidades'),
     servicios: getSheetData('Servicios'),
     evidencias: obtenerEvidenciasSync(ss),
     eventos: getSheetData('Eventos', 200),
@@ -695,7 +696,7 @@ function procesarSyncBidireccional(payload) {
 }
 
 function asegurarColumnasServicios(sheetSrv) {
-  const faltan = ['TIPO_OPERACION', 'FECHA_REGISTRO', 'HORA_REGISTRO', 'FECHA_CITA', 'PUNTOS_CARGA_JSON', 'PUNTOS_DESCARGA_JSON', 'MERCANCIAS_JSON', 'ETAPAS_JSON', 'ELIMINADO', 'MOTIVO_ACCION'];
+  const faltan = ['TIPO_OPERACION', 'FECHA_REGISTRO', 'HORA_REGISTRO', 'FECHA_CITA', 'PUNTOS_CARGA_JSON', 'PUNTOS_DESCARGA_JSON', 'MERCANCIAS_JSON', 'ETAPAS_JSON', 'TRAMOS_JSON', 'AUXILIAR_ID', 'ELIMINADO', 'MOTIVO_ACCION'];
   const lastCol = Math.max(sheetSrv.getLastColumn(), 1);
   const headers = sheetSrv.getRange(1, 1, 1, lastCol).getValues()[0].map(String);
   faltan.forEach(function(h) {
@@ -726,6 +727,7 @@ function asignarServicioDirecto(payload) {
   const descargasJson = payload.puntos_descarga ? JSON.stringify(payload.puntos_descarga) : "";
   const mercJson = payload.mercancias ? JSON.stringify(payload.mercancias) : "";
   const etapasJson = payload.etapas_registro ? JSON.stringify(payload.etapas_registro) : "";
+  const tramosJson = payload.tramos ? JSON.stringify(payload.tramos) : "";
 
   // Validar si ya existía para actualizar todos los campos en vez de duplicar
   const data = sheetSrv.getDataRange().getValues();
@@ -750,6 +752,8 @@ function asignarServicioDirecto(payload) {
       if (descargasJson && col('PUNTOS_DESCARGA_JSON') > 0) sheetSrv.getRange(i + 1, col('PUNTOS_DESCARGA_JSON')).setValue(descargasJson);
       if (mercJson && col('MERCANCIAS_JSON') > 0) sheetSrv.getRange(i + 1, col('MERCANCIAS_JSON')).setValue(mercJson);
       if (etapasJson && col('ETAPAS_JSON') > 0) sheetSrv.getRange(i + 1, col('ETAPAS_JSON')).setValue(etapasJson);
+      if (tramosJson && col('TRAMOS_JSON') > 0) sheetSrv.getRange(i + 1, col('TRAMOS_JSON')).setValue(tramosJson);
+      if (payload.auxiliar_id !== undefined && col('AUXILIAR_ID') > 0) sheetSrv.getRange(i + 1, col('AUXILIAR_ID')).setValue(payload.auxiliar_id || "");
       if (payload.eliminado !== undefined && col('ELIMINADO') > 0) sheetSrv.getRange(i + 1, col('ELIMINADO')).setValue(payload.eliminado ? "SI" : "NO");
       if (payload.motivo_accion !== undefined && col('MOTIVO_ACCION') > 0) sheetSrv.getRange(i + 1, col('MOTIVO_ACCION')).setValue(payload.motivo_accion);
       return { status: "OK", cod_servicio: codServicio, mensaje: "Programación modificada y actualizada en Google Sheets con éxito" };
@@ -787,6 +791,8 @@ function asignarServicioDirecto(payload) {
   setCol('PUNTOS_DESCARGA_JSON', descargasJson);
   setCol('MERCANCIAS_JSON', mercJson);
   setCol('ETAPAS_JSON', etapasJson);
+  setCol('TRAMOS_JSON', tramosJson);
+  setCol('AUXILIAR_ID', payload.auxiliar_id || "");
   setCol('ELIMINADO', payload.eliminado ? "SI" : "NO");
   setCol('MOTIVO_ACCION', payload.motivo_accion || "");
 
@@ -888,6 +894,8 @@ function crearUsuarioDirecto(u) {
   const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(String);
   if (headers.indexOf('ORIGEN_CREACION') === -1) sheet.getRange(1, sheet.getLastColumn() + 1).setValue('ORIGEN_CREACION');
   if (headers.indexOf('ID_CONDUCTOR') === -1) sheet.getRange(1, sheet.getLastColumn() + 1).setValue('ID_CONDUCTOR');
+  if (headers.indexOf('ACCESO_AUTORIZADO') === -1) sheet.getRange(1, sheet.getLastColumn() + 1).setValue('ACCESO_AUTORIZADO');
+  if (headers.indexOf('PERMISOS_JSON') === -1) sheet.getRange(1, sheet.getLastColumn() + 1).setValue('PERMISOS_JSON');
 
   const data = sheet.getDataRange().getValues();
   const userClean = (u.usuario || '').trim().toLowerCase();
@@ -954,7 +962,7 @@ function crearUsuarioDirecto(u) {
 }
 
 function asegurarColumnasConductores(sheet) {
-  const faltan = ['PLACA_TRACTO', 'PLACA_CARRETA', 'ORIGEN_CREACION'];
+  const faltan = ['PLACA_TRACTO', 'PLACA_CARRETA', 'ORIGEN_CREACION', 'CODIGO', 'CARGO', 'ACCESO_APP', 'ELIMINADO', 'USUARIO_LOGIN'];
   const lastCol = Math.max(sheet.getLastColumn(), 1);
   const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(String);
   faltan.forEach(function(h) {
@@ -1001,6 +1009,11 @@ function crearConductorDirecto(c) {
       if (c.estado) sheet.getRange(fila, col('ESTADO')).setValue(c.estado);
       if (c.placa_tracto) sheet.getRange(fila, col('PLACA_TRACTO')).setValue(c.placa_tracto);
       if (c.placa_carreta) sheet.getRange(fila, col('PLACA_CARRETA')).setValue(c.placa_carreta);
+      if (c.codigo && col('CODIGO') > 0) sheet.getRange(fila, col('CODIGO')).setValue(c.codigo);
+      if (c.cargo && col('CARGO') > 0) sheet.getRange(fila, col('CARGO')).setValue(c.cargo);
+      if (c.acceso_app && col('ACCESO_APP') > 0) sheet.getRange(fila, col('ACCESO_APP')).setValue(c.acceso_app);
+      if (c.eliminado !== undefined && col('ELIMINADO') > 0) sheet.getRange(fila, col('ELIMINADO')).setValue(c.eliminado ? 'SI' : 'NO');
+      if (c.usuario_login && col('USUARIO_LOGIN') > 0) sheet.getRange(fila, col('USUARIO_LOGIN')).setValue(c.usuario_login);
       if (col('ORIGEN_CREACION') > 0) sheet.getRange(fila, col('ORIGEN_CREACION')).setValue('WEB_MANUAL');
       return; // Actualizado
     }
@@ -1022,8 +1035,46 @@ function crearConductorDirecto(c) {
   set('ESTADO', c.estado || 'Disponible');
   set('PLACA_TRACTO', c.placa_tracto || '');
   set('PLACA_CARRETA', c.placa_carreta || '');
+  set('CODIGO', c.codigo || '');
+  set('CARGO', c.cargo || 'Conductor');
+  set('ACCESO_APP', c.acceso_app || 'Autorizado');
+  set('ELIMINADO', c.eliminado ? 'SI' : 'NO');
+  set('USUARIO_LOGIN', c.usuario_login || '');
   set('ORIGEN_CREACION', 'WEB_MANUAL');
   sheet.appendRow(fila);
+}
+
+function guardarUnidadDirecto(u) {
+  if (!u || !u.placa) return { status: 'ERROR', mensaje: 'Placa obligatoria' };
+  const ss = obtenerSpreadsheet();
+  let sheet = ss.getSheetByName('Unidades');
+  const cols = [
+    'PLACA', 'ID_EMPRESA', 'TIPO', 'MARCA', 'MODELO', 'ANIO', 'COLOR', 'VIN', 'MOTOR',
+    'CONFIGURACION', 'CAPACIDAD', 'UNIDAD_CAPACIDAD', 'PROPIEDAD', 'ESTADO',
+    'DOCUMENTOS_JSON', 'KILOMETRAJES_JSON', 'ELIMINADO', 'ULTIMA_ACTUALIZACION'
+  ];
+  if (!sheet) {
+    sheet = ss.insertSheet('Unidades');
+    sheet.appendRow(cols);
+  }
+  const placaClean = String(u.placa || '').trim().toUpperCase();
+  const data = sheet.getDataRange().getValues();
+  const docsJson = JSON.stringify(u.documentos || []);
+  const kmsJson = JSON.stringify(u.kilometrajes || []);
+  const filaVals = [
+    placaClean, u.id_empresa || 'TRP-001', u.tipo || 'Tractocamión', u.marca || '', u.modelo || '',
+    u.anio || '', u.color || '', u.vin || '', u.motor || '', u.configuracion || '',
+    u.capacidad || '', u.unidad_capacidad || 'TN', u.propiedad || 'Propia', u.estado || 'Disponible',
+    docsJson, kmsJson, u.eliminado ? 'SI' : 'NO', obtenerFechaHoraPeru()
+  ];
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0] || '').trim().toUpperCase() === placaClean) {
+      sheet.getRange(i + 1, 1, 1, cols.length).setValues([filaVals]);
+      return { status: 'OK', placa: placaClean, mensaje: 'Unidad actualizada en Sheets' };
+    }
+  }
+  sheet.appendRow(filaVals);
+  return { status: 'OK', placa: placaClean, mensaje: 'Unidad creada en Sheets' };
 }
 
 function obtenerDashboardAdminGlobal() {
@@ -1142,6 +1193,19 @@ function doPostInterno(e) {
 
     if (action === "supervisor/eliminar_servicio" || action === "supervisor/cancelar_servicio") {
       return jsonResponse(eliminarServicioDirecto(payload.cod_servicio));
+    }
+
+    if (action === "supervisor/guardar_unidad") {
+      return jsonResponse(guardarUnidadDirecto(payload.unidad || payload));
+    }
+
+    if (action === "supervisor/bulk_unidades" && Array.isArray(payload.unidades)) {
+      let imp = 0;
+      for (let i = 0; i < payload.unidades.length; i++) {
+        guardarUnidadDirecto(payload.unidades[i]);
+        imp++;
+      }
+      return jsonResponse({ status: "OK", importadas: imp });
     }
 
     if (action === "sistema/sync_bidireccional") {
