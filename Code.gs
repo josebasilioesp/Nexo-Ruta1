@@ -696,7 +696,7 @@ function procesarSyncBidireccional(payload) {
 }
 
 function asegurarColumnasServicios(sheetSrv) {
-  const faltan = ['TIPO_OPERACION', 'FECHA_REGISTRO', 'HORA_REGISTRO', 'FECHA_CITA', 'PUNTOS_CARGA_JSON', 'PUNTOS_DESCARGA_JSON', 'MERCANCIAS_JSON', 'ETAPAS_JSON', 'TRAMOS_JSON', 'AUXILIAR_ID', 'ELIMINADO', 'MOTIVO_ACCION'];
+  const faltan = ['TIPO_OPERACION', 'FECHA_REGISTRO', 'HORA_REGISTRO', 'FECHA_CITA', 'PUNTOS_CARGA_JSON', 'PUNTOS_DESCARGA_JSON', 'MERCANCIAS_JSON', 'ETAPAS_JSON', 'TRAMOS_JSON', 'CAMBIOS_ASIGNACION_JSON', 'AUXILIAR_ID', 'ELIMINADO', 'MOTIVO_ACCION'];
   const lastCol = Math.max(sheetSrv.getLastColumn(), 1);
   const headers = sheetSrv.getRange(1, 1, 1, lastCol).getValues()[0].map(String);
   faltan.forEach(function(h) {
@@ -728,6 +728,7 @@ function asignarServicioDirecto(payload) {
   const mercJson = payload.mercancias ? JSON.stringify(payload.mercancias) : "";
   const etapasJson = payload.etapas_registro ? JSON.stringify(payload.etapas_registro) : "";
   const tramosJson = payload.tramos ? JSON.stringify(payload.tramos) : "";
+  const cambiosJson = payload.cambios_asignacion ? JSON.stringify(payload.cambios_asignacion) : "";
 
   // Validar si ya existía para actualizar todos los campos en vez de duplicar
   const data = sheetSrv.getDataRange().getValues();
@@ -753,6 +754,7 @@ function asignarServicioDirecto(payload) {
       if (mercJson && col('MERCANCIAS_JSON') > 0) sheetSrv.getRange(i + 1, col('MERCANCIAS_JSON')).setValue(mercJson);
       if (etapasJson && col('ETAPAS_JSON') > 0) sheetSrv.getRange(i + 1, col('ETAPAS_JSON')).setValue(etapasJson);
       if (tramosJson && col('TRAMOS_JSON') > 0) sheetSrv.getRange(i + 1, col('TRAMOS_JSON')).setValue(tramosJson);
+      if (cambiosJson && col('CAMBIOS_ASIGNACION_JSON') > 0) sheetSrv.getRange(i + 1, col('CAMBIOS_ASIGNACION_JSON')).setValue(cambiosJson);
       if (payload.auxiliar_id !== undefined && col('AUXILIAR_ID') > 0) sheetSrv.getRange(i + 1, col('AUXILIAR_ID')).setValue(payload.auxiliar_id || "");
       if (payload.eliminado !== undefined && col('ELIMINADO') > 0) sheetSrv.getRange(i + 1, col('ELIMINADO')).setValue(payload.eliminado ? "SI" : "NO");
       if (payload.motivo_accion !== undefined && col('MOTIVO_ACCION') > 0) sheetSrv.getRange(i + 1, col('MOTIVO_ACCION')).setValue(payload.motivo_accion);
@@ -792,6 +794,7 @@ function asignarServicioDirecto(payload) {
   setCol('MERCANCIAS_JSON', mercJson);
   setCol('ETAPAS_JSON', etapasJson);
   setCol('TRAMOS_JSON', tramosJson);
+  setCol('CAMBIOS_ASIGNACION_JSON', cambiosJson);
   setCol('AUXILIAR_ID', payload.auxiliar_id || "");
   setCol('ELIMINADO', payload.eliminado ? "SI" : "NO");
   setCol('MOTIVO_ACCION', payload.motivo_accion || "");
@@ -1051,30 +1054,37 @@ function guardarUnidadDirecto(u) {
   const cols = [
     'PLACA', 'ID_EMPRESA', 'TIPO', 'MARCA', 'MODELO', 'ANIO', 'COLOR', 'VIN', 'MOTOR',
     'CONFIGURACION', 'CAPACIDAD', 'UNIDAD_CAPACIDAD', 'PROPIEDAD', 'ESTADO',
-    'DOCUMENTOS_JSON', 'KILOMETRAJES_JSON', 'ELIMINADO', 'ULTIMA_ACTUALIZACION'
+    'DOCUMENTOS_JSON', 'KILOMETRAJES_JSON', 'ELIMINADO', 'ULTIMA_ACTUALIZACION', 'CODIGO'
   ];
   if (!sheet) {
     sheet = ss.insertSheet('Unidades');
     sheet.appendRow(cols);
   }
+  const lastCol = Math.max(sheet.getLastColumn(), 1);
+  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(String);
+  if (headers.indexOf('CODIGO') === -1) {
+    sheet.getRange(1, sheet.getLastColumn() + 1).setValue('CODIGO');
+    headers.push('CODIGO');
+  }
   const placaClean = String(u.placa || '').trim().toUpperCase();
   const data = sheet.getDataRange().getValues();
   const docsJson = JSON.stringify(u.documentos || []);
   const kmsJson = JSON.stringify(u.kilometrajes || []);
+  const codigoClean = String(u.codigo || ('UNI-' + String(Math.max(1, data.length)).padStart(3, '0'))).trim().toUpperCase();
   const filaVals = [
     placaClean, u.id_empresa || 'TRP-001', u.tipo || 'Tractocamión', u.marca || '', u.modelo || '',
     u.anio || '', u.color || '', u.vin || '', u.motor || '', u.configuracion || '',
     u.capacidad || '', u.unidad_capacidad || 'TN', u.propiedad || 'Propia', u.estado || 'Disponible',
-    docsJson, kmsJson, u.eliminado ? 'SI' : 'NO', obtenerFechaHoraPeru()
+    docsJson, kmsJson, u.eliminado ? 'SI' : 'NO', obtenerFechaHoraPeru(), codigoClean
   ];
   for (let i = 1; i < data.length; i++) {
     if (String(data[i][0] || '').trim().toUpperCase() === placaClean) {
-      sheet.getRange(i + 1, 1, 1, cols.length).setValues([filaVals]);
-      return { status: 'OK', placa: placaClean, mensaje: 'Unidad actualizada en Sheets' };
+      sheet.getRange(i + 1, 1, 1, filaVals.length).setValues([filaVals]);
+      return { status: 'OK', placa: placaClean, codigo: codigoClean, mensaje: 'Unidad actualizada en Sheets' };
     }
   }
   sheet.appendRow(filaVals);
-  return { status: 'OK', placa: placaClean, mensaje: 'Unidad creada en Sheets' };
+  return { status: 'OK', placa: placaClean, codigo: codigoClean, mensaje: 'Unidad creada en Sheets' };
 }
 
 function obtenerDashboardAdminGlobal() {
