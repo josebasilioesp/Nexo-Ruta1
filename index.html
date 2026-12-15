@@ -2107,6 +2107,13 @@
       return base;
     }
 
+    function esPerfilAdministrador(usuarioObj = null) {
+      const u = usuarioObj || sesionActual;
+      if (!u) return false;
+      const rolNorm = normalizarPerfilWeb(u.rol);
+      return rolNorm === "ADMIN_GENERAL" || rolNorm === "ADMINISTRATIVO" || String(u.usuario || "").toLowerCase() === "admin";
+    }
+
     function tienePermisoModulo(modulo, accion = "visualizar", usuarioObj = null) {
       let u = usuarioObj || sesionActual;
       if (!u) return false;
@@ -2117,6 +2124,7 @@
       );
       if (uVivo) u = uVivo;
       const rolNorm = normalizarPerfilWeb(u.rol);
+      if (rolNorm === "CONDUCTOR" || rolNorm === "AUXILIAR") return false;
       if (rolNorm === "ADMIN_GENERAL" || String(u.usuario || "").toLowerCase() === "admin") return true;
       const modKey = modulo === "conductores" ? "personal" : modulo;
       const perms = obtenerPermisosUsuario(u);
@@ -2128,15 +2136,15 @@
         nombre: "Administrador General",
         badgeColor: "bg-purple-100 text-purple-800 border border-purple-200",
         accesoWeb: true,
-        accesoApp: false,
-        descripcion: "Control total sobre cuentas, perfiles, permisos, empresas y auditoría global."
+        accesoApp: true,
+        descripcion: "Control total sobre cuentas, perfiles, permisos, empresas, portal web y administración móvil."
       },
       ADMINISTRATIVO: {
         nombre: "Administrador",
         badgeColor: "bg-blue-100 text-blue-800 border border-blue-200",
         accesoWeb: true,
-        accesoApp: false,
-        descripcion: "Administración operativa completa de la empresa, usuarios web, programación y flota."
+        accesoApp: true,
+        descripcion: "Administración operativa completa de la empresa en portal web y funciones administrativas de la app."
       },
       PROGRAMADOR: {
         nombre: "Programador",
@@ -2964,11 +2972,17 @@
         ...(DB_LOCAL.configuracion.servicios || {})
       };
       DB_LOCAL.configuracion.sincronizacion = {
-        autoSyncSegundos: 30,
+        autoSyncSegundos: 5,
         permitirOffline: true,
-        intervaloGpsSegundos: 60,
+        intervaloGpsSegundos: 10,
         ...(DB_LOCAL.configuracion.sincronizacion || {})
       };
+      if (Number(DB_LOCAL.configuracion.sincronizacion.autoSyncSegundos) === 30) {
+        DB_LOCAL.configuracion.sincronizacion.autoSyncSegundos = 5;
+      }
+      if (Number(DB_LOCAL.configuracion.sincronizacion.intervaloGpsSegundos) === 60) {
+        DB_LOCAL.configuracion.sincronizacion.intervaloGpsSegundos = 10;
+      }
       DB_LOCAL.configuracion.permisosAppMovil = {
         consultarServicios: true,
         iniciarFinalizar: true,
@@ -3509,10 +3523,140 @@
       } catch(e) {}
     }
 
+    const NEXA_CLIENT_ID = "CLI-" + Math.random().toString(36).slice(2, 10);
+    let sseSyncSource = null;
+    let sseDisponible = typeof window !== 'undefined' && /^https?:$/i.test(window.location.protocol);
+    let ultimoPushSrvMs = 0;
+
+    async function pushEstadoServidorLocal(evento = "DB_ACTUALIZADA") {
+      if (!sseDisponible || !navigator.onLine) return false;
+      try {
+        const res = await fetch("/api/sync/push", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            clientId: NEXA_CLIENT_ID,
+            evento,
+            state: {
+              servicios: compactarServiciosParaStorage(DB_LOCAL.servicios || []),
+              conductores: DB_LOCAL.conductores || [],
+              unidades: DB_LOCAL.unidades || [],
+              usuarios: DB_LOCAL.usuarios || [],
+              ubicaciones: (DB_LOCAL.ubicaciones || []).slice(0, 100),
+              evidencias: compactarEvidenciasParaStorage(DB_LOCAL.evidencias || []),
+              incidencias: (DB_LOCAL.incidencias || []).slice(0, 100),
+              auditoria: (DB_LOCAL.auditoria || []).slice(0, 100),
+              auditoria_programacion: (DB_LOCAL.auditoria_programacion || []).slice(0, 100),
+              configuracion: DB_LOCAL.configuracion || null
+            }
+          })
+        });
+        if (res.status === 404 || res.status === 405) {
+          sseDisponible = false;
+          return false;
+        }
+        return res.ok;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    async function pullEstadoServidorLocal() {
+      if (!sseDisponible || !navigator.onLine) return false;
+      try {
+        const res = await fetch("/api/sync/state", { cache: "no-store" });
+        if (res.status === 404) { sseDisponible = false; return false; }
+        if (!res.ok) return false;
+        const json = await res.json();
+        const st = json && json.state;
+        if (!st) return false;
+        let huboCambios = false;
+        const mergeLocalServicios = (remotos) => {
+          (remotos || []).forEach(r => {
+            if (!r || !r.cod_servicio) return;
+            const idx = (DB_LOCAL.servicios || []).findIndex(l => l.cod_servicio === r.cod_servicio);
+            if (idx < 0) {
+              DB_LOCAL.servicios.unshift(r);
+              huboCambios = true;
+            } else {
+              const l = DB_LOCAL.servicios[idx];
+              if (Number(r._localUpdatedAt || 0) > Number(l._localUpdatedAt || 0)) {
+                DB_LOCAL.servicios[idx] = { ...l, ...r };
+                huboCambios = true;
+              }
+            }
+          });
+        };
+        if (Array.isArray(st.servicios) && st.servicios.length > 0) mergeLocalServicios(st.servicios);
+        if (Array.isArray(st.conductores) && st.conductores.length > 0) {
+          st.conductores.forEach(rc => {
+            if (!rc || !rc.id_conductor) return;
+            const idx = (DB_LOCAL.conductores || []).findIndex(lc => lc.id_conductor === rc.id_conductor);
+            if (idx < 0) { DB_LOCAL.conductores.push(rc); huboCambios = true; }
+            else if (Number(rc._localUpdatedAt || 0) >= Number(DB_LOCAL.conductores[idx]._localUpdatedAt || 0)) {
+              DB_LOCAL.conductores[idx] = { ...DB_LOCAL.conductores[idx], ...rc };
+            }
+          });
+        }
+        if (Array.isArray(st.ubicaciones) && st.ubicaciones.length > 0) {
+          const exIds = new Set((DB_LOCAL.ubicaciones || []).map(u => u.id_ubicacion));
+          st.ubicaciones.forEach(u => {
+            if (u && u.id_ubicacion && !exIds.has(u.id_ubicacion)) {
+              DB_LOCAL.ubicaciones.unshift(u);
+              huboCambios = true;
+            }
+          });
+        }
+        if (Array.isArray(st.evidencias) && st.evidencias.length > 0) {
+          const exEv = new Set((DB_LOCAL.evidencias || []).map(e => e.id_evidencia));
+          st.evidencias.forEach(e => {
+            if (e && e.id_evidencia && !exEv.has(e.id_evidencia)) {
+              DB_LOCAL.evidencias.unshift(e);
+              huboCambios = true;
+            }
+          });
+        }
+        if (huboCambios) {
+          persistirUsuariosYEmpresasLocales();
+          refrescarVistaActualEnVivo({ tipo: "SERVER_SSE_SYNC" });
+        }
+        return huboCambios;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function conectarSyncServidorLocal() {
+      if (!sseDisponible || typeof EventSource === "undefined" || sseSyncSource) return;
+      try {
+        sseSyncSource = new EventSource("/api/sync/events");
+        sseSyncSource.addEventListener("sync_update", (ev) => {
+          try {
+            const payload = JSON.parse(ev.data || "{}");
+            if (payload.origen === NEXA_CLIENT_ID) return;
+            pullEstadoServidorLocal();
+          } catch (e) {}
+        });
+        sseSyncSource.onerror = () => {
+          try { sseSyncSource.close(); } catch (e) {}
+          sseSyncSource = null;
+          sseDisponible = false;
+        };
+        pullEstadoServidorLocal();
+      } catch (e) {
+        sseDisponible = false;
+      }
+    }
+
     function guardarBaseDatosLocal(notificar = true) {
       persistirUsuariosYEmpresasLocales();
       if (notificar) {
         notificarCambioRealtime({ tipo: "DB_ACTUALIZADA", timestamp: Date.now() });
+        const ahoraMs = Date.now();
+        if (ahoraMs - ultimoPushSrvMs > 400) {
+          ultimoPushSrvMs = ahoraMs;
+          pushEstadoServidorLocal("DB_ACTUALIZADA");
+        }
       }
     }
 
@@ -3525,12 +3669,25 @@
         };
       }
     } catch(e) {}
+    if (typeof window !== 'undefined') {
+      setTimeout(() => conectarSyncServidorLocal(), 300);
+      window.addEventListener("online", () => {
+        if (typeof actualizarEstadoSyncMovil === "function") actualizarEstadoSyncMovil("SINCRONIZANDO");
+        if (typeof enviarPendientesNube === "function") enviarPendientesNube().catch(() => {});
+        pushEstadoServidorLocal("RECONEXION_ONLINE").then(() => {
+          if (typeof actualizarEstadoSyncMovil === "function") actualizarEstadoSyncMovil("SINCRONIZADO");
+        });
+      });
+      window.addEventListener("offline", () => {
+        if (typeof actualizarEstadoSyncMovil === "function") actualizarEstadoSyncMovil("SIN_CONEXION");
+      });
+    }
 
     window.addEventListener("storage", (e) => {
-      if (e.key === "NEXA_RUTA_DB_v2" || e.key === "NEXA_RUTA_REALTIME_MSG") {
+      if (e.key === "NEXA_RUTA_DB_v2" || e.key === "NEXA_RUTA_REALTIME_MSG" || (e.key && e.key.startsWith("NEXA_RUTA_") && e.key.endsWith("_CUSTOM"))) {
         actualizarFondoLogin();
-      cargarBaseDatosLocal();
-        refrescarVistaActualEnVivo();
+        cargarBaseDatosLocal();
+        refrescarVistaActualEnVivo({ tipo: "STORAGE_SYNC" });
       }
     });
 
@@ -3548,40 +3705,73 @@
     }
 
     let ultimaFirmaDatosSupervisor = "";
+    let ultimaFirmaDatosMovil = "";
+
+    function calcularFirmaDatosRealtime() {
+      const srvs = (DB_LOCAL.servicios || []).map(s => {
+        const stopsSig = [...(s.puntos_carga || []), ...(s.puntos_descarga || [])].map(p => `${p.llegada_registrada?1:0}${p.cerrado?1:0}${(p.fotos||[]).length}${(p.comentarios||'').length}${p.estado_atencion||''}`).join(',');
+        return `${s.cod_servicio}:${s.estado}:${s.id_conductor||''}:${s.auxiliar||''}:${s.placa_tracto||''}:${s.km_actual||''}:${s._localUpdatedAt||0}:${(s.tramos||[]).length}:${stopsSig}`;
+      }).join('|');
+      const ubis = (DB_LOCAL.ubicaciones || []).slice(0, 5).map(u => `${u.id_ubicacion}`).join(',');
+      return `${(DB_LOCAL.conductores || []).length}_${(DB_LOCAL.evidencias || []).length}_${ubis}_${srvs}`;
+    }
 
     function refrescarVistaActualEnVivo(data) {
       if (!sesionActual) return;
 
-              // 1. Si está abierto el modal de Ver Ficha de Servicio, NO destruir/reemplazar si el usuario está mirando dentro (evita flicker)
+      const enPortalEmpresa = !document.getElementById("sidebar-navy")?.classList.contains("hidden");
+      const rolNorm = String(sesionActual.rol || "").trim().toUpperCase();
+
+      // 1. Si está abierto el modal de Ver Ficha de Servicio en Web, actualizar su contenido sin cerrar si hubo cambios
       const modalFicha = document.getElementById("modal-detalle-servicio-dialog");
-      if (modalFicha) {
+      if (modalFicha && enPortalEmpresa) {
+        const codAbierto = modalFicha.getAttribute("data-cod-servicio");
+        const firmaAct = calcularFirmaDatosRealtime();
+        if (codAbierto && firmaAct !== ultimaFirmaDatosSupervisor) {
+          ultimaFirmaDatosSupervisor = firmaAct;
+          modalFicha.remove();
+          if (typeof abrirModalDetalleServicioOficial === "function") abrirModalDetalleServicioOficial(codAbierto);
+        }
         return;
       }
 
-      // Si hay otro modal abierto (como el de Registrar Conductor), ¡NO TOCAR LA PANTALLA!
+      // Si el usuario está editando un modal/input activo, no interrumpir
       const algunModalAbierto = document.querySelector(".fixed.inset-0:not(.hidden)");
       if (algunModalAbierto) return;
-
-      // 2. Si el usuario está escribiendo en cualquier input, no refrescar para no interrumpir
       if (document.activeElement && (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "SELECT" || document.activeElement.tagName === "TEXTAREA")) {
         return;
       }
 
-      const enPortalEmpresa = !document.getElementById("sidebar-navy")?.classList.contains("hidden");
-      if (enPortalEmpresa && sesionActual.rol !== "CONDUCTOR" && sesionActual.rol !== "AUXILIAR" && sesionActual.rol !== "CLIENTE") {
-        // Solo refrescar si los datos realmente cambiaron en Google Sheets (evita parpadeos y evita expulsar a ADMIN_GENERAL)
-        const totalEvd = (DB_LOCAL.servicios || []).reduce((acc, s) => acc + (s.evidencias || []).length, 0);
-        const firmaActual = `${(DB_LOCAL.conductores || []).length}_${(DB_LOCAL.servicios || []).length}_${(DB_LOCAL.usuarios || []).length}_${totalEvd}`;
+      // 2. Actualización inmediata de App Móvil (Conductor / Auxiliar) sin recarga ni Cerrar Sesión
+      if (!enPortalEmpresa && (rolNorm === "CONDUCTOR" || rolNorm === "AUXILIAR")) {
+        const firmaMov = calcularFirmaDatosRealtime();
+        if (firmaMov !== ultimaFirmaDatosMovil) {
+          ultimaFirmaDatosMovil = firmaMov;
+          if (servicioActivoSeleccionado && servicioActivoSeleccionado.cod_servicio) {
+            const srvStillMine = obtenerServiciosMovilAsignados(obtenerPersonalMovilActual()).some(x => x.cod_servicio === servicioActivoSeleccionado.cod_servicio);
+            if (srvStillMine && document.getElementById("main-stage-area")?.innerHTML.includes("PUNTOS DE CARGA")) {
+              abrirDetalleServicioConductor(servicioActivoSeleccionado.cod_servicio);
+              return;
+            }
+          }
+          abrirPortalConductor();
+        }
+        return;
+      }
+
+      if (enPortalEmpresa && rolNorm !== "CONDUCTOR" && rolNorm !== "AUXILIAR" && rolNorm !== "CLIENTE") {
+        // Actualización automática de GPS en mapa 07. MONITOREO sin recargar
+        if (seccionSupervisorActual === "monitoreo" && data && data.tipo === "GPS_CONDUCTOR" && typeof actualizarMarcadoresMonitoreoEnVivo === "function") {
+          actualizarMarcadoresMonitoreoEnVivo();
+        }
+        const firmaActual = calcularFirmaDatosRealtime();
         if (firmaActual !== ultimaFirmaDatosSupervisor) {
           ultimaFirmaDatosSupervisor = firmaActual;
           if (seccionSupervisorActual) {
             mostrarSeccionSupervisor(seccionSupervisorActual);
           }
         }
-        if (data && data.tipo === "GPS_CONDUCTOR" && mapaLeafletInstancia && marcadorLeafletActual) {
-          marcadorLeafletActual.setLatLng([data.lat, data.lng]);
-        }
-      } else if (sesionActual.rol === "ADMIN_GENERAL" && !enPortalEmpresa) {
+      } else if (rolNorm === "ADMIN_GENERAL" && !enPortalEmpresa) {
         if (seccionAdminActual) {
           mostrarSeccionAdmin(seccionAdminActual);
         }
@@ -3739,16 +3929,24 @@
 
     function iniciarAutoSyncGoogleSheets() {
       if (timerAutoSync) clearInterval(timerAutoSync);
+      const syncSeg = Number((DB_LOCAL.configuracion && DB_LOCAL.configuracion.sincronizacion && DB_LOCAL.configuracion.sincronizacion.autoSyncSegundos) || 5);
+      const intervalMs = Math.max(3000, (isNaN(syncSeg) ? 5 : syncSeg) * 1000);
       timerAutoSync = setInterval(async () => {
         const autoSyncHabilitado = localStorage.getItem("NEXA_RUTA_AUTOSYNC") !== "false";
-        if (document.hidden) return; // no consumir cuota con la pestaña en segundo plano
+        if (document.hidden) return;
+        if (typeof pullEstadoServidorLocal === "function" && sseDisponible) {
+          pullEstadoServidorLocal();
+        }
         if (APPS_SCRIPT_URL && autoSyncHabilitado && !syncEnCurso) {
           await enviarPendientesNube();
           ejecutarSincronizacionBidireccional(false);
         }
-      }, 8000);
+      }, intervalMs);
       document.addEventListener("visibilitychange", () => {
-        if (!document.hidden && APPS_SCRIPT_URL && !syncEnCurso) ejecutarSincronizacionBidireccional(false);
+        if (!document.hidden) {
+          if (typeof pullEstadoServidorLocal === "function" && sseDisponible) pullEstadoServidorLocal();
+          if (APPS_SCRIPT_URL && !syncEnCurso) ejecutarSincronizacionBidireccional(false);
+        }
       });
     }
 
@@ -4143,12 +4341,13 @@
               const descargasCloud = parseJsonSafe(sCloud.PUNTOS_DESCARGA_JSON);
               const mercCloud = parseJsonSafe(sCloud.MERCANCIAS_JSON);
               const etapasCloud = parseJsonSafe(sCloud.ETAPAS_JSON);
+              const cambiosCloud = parseJsonSafe(sCloud.CAMBIOS_ASIGNACION_JSON);
               const tipoOpCloud = sCloud.TIPO_OPERACION ? String(sCloud.TIPO_OPERACION).split(',').map(x => x.trim()).filter(Boolean) : null;
 
               const idx = DB_LOCAL.servicios.findIndex(s => s.cod_servicio === cod);
               if (idx >= 0) {
                 const srvLocal = DB_LOCAL.servicios[idx];
-                const editReciente = srvLocal._localUpdatedAt && (Date.now() - srvLocal._localUpdatedAt < 120000);
+                const editReciente = srvLocal._localUpdatedAt && (Date.now() - srvLocal._localUpdatedAt < 15000);
                 const esStubVacio = !srvLocal.cliente || srvLocal.cliente === "Servicio en Curso";
                 if (esEliminadoLocal) srvLocal.eliminado = true;
                 if ((esAnuladoLocal || srvLocal.estado === "Anulado" || srvLocal.estado === "Cancelado" || servicioEstaFinalizado(srvLocal)) && !esStubVacio) {
@@ -4156,6 +4355,9 @@
                   return;
                 }
                 if (editReciente && !esStubVacio) return;
+                if (cambiosCloud && (!Array.isArray(srvLocal.cambios_asignacion) || cambiosCloud.length > srvLocal.cambios_asignacion.length)) {
+                  srvLocal.cambios_asignacion = cambiosCloud;
+                }
                 if (esAnuladoLocal) {
                   srvLocal.estado = "Anulado";
                 } else if (servicioEstaFinalizado(srvLocal)) {
@@ -4757,6 +4959,7 @@
     }
 
     function cerrarSesionCompleta() {
+      if (typeof detenerSeguimientoGps === "function") detenerSeguimientoGps();
       sesionActual = null;
       try {
         localStorage.removeItem("NEXA_RUTA_ACTIVE_SESSION");
@@ -4788,33 +4991,28 @@
     // ==========================================
     let gpsWatchId = null;
 
-    function solicitarPermisoGpsTiempoReal() {
-      if ('geolocation' in navigator) {
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            gpsActual = {
-              lat: pos.coords.latitude,
-              lng: pos.coords.longitude,
-              precision: pos.coords.accuracy,
-              velocidad: pos.coords.speed,
-              disponible: true
-            };
-            mostrarToast(`GPS satelital activo (±${Math.round(pos.coords.accuracy)}m)`, "success");
-            iniciarSeguimientoContinuoGps();
-          },
-          (err) => {
-            console.warn("GPS no autorizado o apagado:", err);
-            mostrarToast("Para registrar tus viajes, activa el GPS / Ubicación en tu teléfono", "warning");
-          },
-          { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
-        );
-      }
+    function haversineMetros(lat1, lng1, lat2, lng2) {
+      if (!lat1 || !lng1 || !lat2 || !lng2) return 0;
+      const R = 6371000;
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLng = (lng2 - lng1) * Math.PI / 180;
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+      return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     }
 
-    function iniciarSeguimientoContinuoGps() {
-      if (gpsWatchId !== null || !('geolocation' in navigator)) return;
-      gpsWatchId = navigator.geolocation.watchPosition(
+    let timerGpsMovil10s = null;
+    let estadoGpsDetalladoMovil = 'PENDIENTE'; // EN MOVIMIENTO, DETENIDO, SIN CONEXIÓN, GPS DESACTIVADO, PERMISO DENEGADO, UBICACIÓN DESACTUALIZADA
+    let gpsAnteriorCoords = null;
+
+    function solicitarPermisoGpsTiempoReal() {
+      if (!('geolocation' in navigator)) {
+        permisoGpsMovilEstado = 'desactivado';
+        estadoGpsDetalladoMovil = 'GPS DESACTIVADO';
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
         (pos) => {
+          permisoGpsMovilEstado = 'concedido';
           gpsActual = {
             lat: pos.coords.latitude,
             lng: pos.coords.longitude,
@@ -4822,43 +5020,173 @@
             velocidad: pos.coords.speed,
             disponible: true
           };
-          if (sesionActual && sesionActual.rol === "CONDUCTOR") {
-            const cnd = DB_LOCAL.conductores.find(c => c.id_conductor === sesionActual.id_conductor);
-            if (cnd) {
-              cnd.latitud = pos.coords.latitude;
-              cnd.longitud = pos.coords.longitude;
-              cnd.precision_m = pos.coords.accuracy;
-              cnd.ultima_actualizacion = "Ahora mismo";
-
-              guardarBaseDatosLocal(false);
-
-              notificarCambioRealtime({
-                tipo: "GPS_CONDUCTOR",
-                idConductor: cnd.id_conductor,
-                lat: pos.coords.latitude,
-                lng: pos.coords.longitude
-              });
-
-              if (APPS_SCRIPT_URL && (!ultimoEnvioGps || (Date.now() - ultimoEnvioGps > 15000))) {
-                ultimoEnvioGps = Date.now();
-                fetch(APPS_SCRIPT_URL, {
-                  method: "POST",
-                  body: JSON.stringify({
-                    action: "conductor/registrar_ubicacion",
-                    token: sesionActual.token,
-                    id_conductor: cnd.id_conductor,
-                    latitud: pos.coords.latitude,
-                    longitud: pos.coords.longitude,
-                    precision_metros: pos.coords.accuracy
-                  })
-                }).catch(e => {});
-              }
-            }
+          iniciarSeguimientoContinuoGps();
+        },
+        (err) => {
+          if (err && err.code === 1) {
+            permisoGpsMovilEstado = 'denegado';
+            estadoGpsDetalladoMovil = 'PERMISO DENEGADO';
+            mostrarToast("Permiso GPS denegado: la ubicación y monitoreo en vivo quedan limitados. Habilítalo en Ajustes.", "warning");
+          } else {
+            permisoGpsMovilEstado = 'desactivado';
+            estadoGpsDetalladoMovil = 'GPS DESACTIVADO';
+            mostrarToast("GPS desactivado: activa la ubicación precisa de tu dispositivo.", "warning");
+          }
+          if (typeof abrirPortalConductor === "function" && sesionActual && (sesionActual.rol === "CONDUCTOR" || sesionActual.rol === "AUXILIAR")) {
+            const boxErr = document.getElementById("box-movil-permisos");
+            if (boxErr) boxErr.classList.add("border-rose-300", "bg-rose-50");
           }
         },
-        (err) => console.warn("GPS Watch:", err),
-        { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
       );
+    }
+
+    function registrarPosicionGpsEnSistema(pos) {
+      if (!pos || !pos.coords || !sesionActual) return;
+      const rolNorm = String(sesionActual.rol || "").toUpperCase();
+      if (rolNorm !== "CONDUCTOR" && rolNorm !== "AUXILIAR") return;
+
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      const prec = pos.coords.accuracy || 10;
+      const spdMs = pos.coords.speed;
+      permisoGpsMovilEstado = 'concedido';
+
+      const distDesdePrev = gpsAnteriorCoords ? haversineMetros(gpsAnteriorCoords.lat, gpsAnteriorCoords.lng, lat, lng) : 0;
+      const enMovimiento = (spdMs != null && spdMs > 1.2) || distDesdePrev >= 15;
+      estadoGpsDetalladoMovil = !navigator.onLine ? 'SIN CONEXIÓN' : (enMovimiento ? 'EN MOVIMIENTO' : 'DETENIDO');
+      gpsAnteriorCoords = { lat, lng, ts: Date.now() };
+
+      const f = obtenerPersonalMovilActual();
+      const ahoraStr = new Date().toLocaleString('es-PE');
+      const nowMs = Date.now();
+      if (!f) return;
+
+      f.latitud = lat;
+      f.longitud = lng;
+      f.precision_m = prec;
+      f.gps_real_reportado = true;
+      f.gps_timestamp = nowMs;
+      f.gps_estado = estadoGpsDetalladoMovil;
+      f.ultima_ubicacion_fecha = ahoraStr;
+      f.ultima_actualizacion = ahoraStr;
+      f._localUpdatedAt = nowMs;
+
+      const codSrv = servicioActivoSeleccionado ? servicioActivoSeleccionado.cod_servicio : (f.servicio_activo_cod || "");
+      const srv = codSrv ? (DB_LOCAL.servicios || []).find(s => s.cod_servicio === codSrv) : null;
+      if (srv) {
+        srv.latitud = lat;
+        srv.longitud = lng;
+        srv.gps_precision = prec;
+        srv.gps_timestamp = nowMs;
+        srv.gps_ultima_fecha = ahoraStr;
+        srv.gps_estado = estadoGpsDetalladoMovil;
+      }
+
+      const ubiObj = {
+        id_ubicacion: `UBI-${f.id_conductor}-${nowMs}`,
+        cod_servicio: codSrv,
+        id_empresa: f.id_empresa || "TRP-001",
+        id_conductor: f.id_conductor,
+        conductor_nombre: f.nombre,
+        cargo: f.cargo || "Conductor",
+        auxiliar_nombre: srv ? (srv.auxiliar || "") : "",
+        placa: srv ? (srv.placa_tracto || "") : "",
+        usuario: f.usuario_login || f.nombre,
+        tipo_reporte: "PERIODICO_10S",
+        estado_gps: estadoGpsDetalladoMovil,
+        conexion: navigator.onLine ? "EN_LINEA" : "SIN_CONEXION",
+        precision_metros: prec,
+        latitud: lat,
+        longitud: lng,
+        fecha_hora: ahoraStr,
+        fecha_hora_captura: ahoraStr,
+        timestamp: nowMs,
+        disponibilidad_gps: "ACTIVO"
+      };
+      DB_LOCAL.ubicaciones = DB_LOCAL.ubicaciones || [];
+      DB_LOCAL.ubicaciones.unshift(ubiObj);
+      if (DB_LOCAL.ubicaciones.length > 300) DB_LOCAL.ubicaciones.length = 300;
+
+      if (!navigator.onLine) {
+        if (typeof encolarPendiente === "function") {
+          encolarPendiente({
+            id_operacion: ubiObj.id_ubicacion,
+            action: "conductor/registrar_ubicacion",
+            token: sesionActual.token,
+            id_conductor: f.id_conductor,
+            cod_servicio: codSrv,
+            latitud: lat,
+            longitud: lng,
+            precision_metros: prec,
+            fecha_hora: ahoraStr
+          });
+        }
+        actualizarEstadoSyncMovil('SIN_CONEXION');
+        guardarBaseDatosLocal(false);
+        return;
+      }
+
+      guardarBaseDatosLocal(false);
+      notificarCambioRealtime({ tipo: "GPS_CONDUCTOR", idConductor: f.id_conductor, lat, lng, estado_gps: estadoGpsDetalladoMovil });
+      if (sseDisponible) pushEstadoServidorLocal("GPS_CONDUCTOR");
+
+      if (APPS_SCRIPT_URL && (!ultimoEnvioGps || (nowMs - ultimoEnvioGps >= 9500))) {
+        ultimoEnvioGps = nowMs;
+        fetch(APPS_SCRIPT_URL, {
+          method: "POST",
+          body: JSON.stringify({
+            action: "conductor/registrar_ubicacion",
+            token: sesionActual.token,
+            id_conductor: f.id_conductor,
+            cod_servicio: codSrv,
+            latitud: lat,
+            longitud: lng,
+            precision_metros: prec,
+            estado_gps: estadoGpsDetalladoMovil
+          })
+        }).catch(() => {});
+      }
+    }
+
+    function iniciarSeguimientoContinuoGps() {
+      if (!('geolocation' in navigator)) return;
+      const cfgSync = (DB_LOCAL.configuracion && DB_LOCAL.configuracion.sincronizacion) || {};
+      const freqMs = Math.max(5000, (Number(cfgSync.intervaloGpsSegundos || 10)) * 1000);
+
+      if (gpsWatchId === null) {
+        gpsWatchId = navigator.geolocation.watchPosition(
+          (pos) => {
+            gpsActual = { lat: pos.coords.latitude, lng: pos.coords.longitude, precision: pos.coords.accuracy, velocidad: pos.coords.speed, disponible: true };
+            registrarPosicionGpsEnSistema(pos);
+          },
+          (err) => {
+            if (err && err.code === 1) { permisoGpsMovilEstado = 'denegado'; estadoGpsDetalladoMovil = 'PERMISO DENEGADO'; }
+            else { permisoGpsMovilEstado = 'desactivado'; estadoGpsDetalladoMovil = 'GPS DESACTIVADO'; }
+          },
+          { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+        );
+      }
+
+      if (!timerGpsMovil10s) {
+        timerGpsMovil10s = setInterval(() => {
+          if (!sesionActual) return;
+          const r = String(sesionActual.rol || "").toUpperCase();
+          if (r !== "CONDUCTOR" && r !== "AUXILIAR") return;
+          reportarGpsPeriodicoMovil(true);
+        }, freqMs);
+      }
+    }
+
+    function detenerSeguimientoGps() {
+      if (gpsWatchId !== null && navigator.geolocation) {
+        try { navigator.geolocation.clearWatch(gpsWatchId); } catch (e) {}
+        gpsWatchId = null;
+      }
+      if (timerGpsMovil10s) {
+        clearInterval(timerGpsMovil10s);
+        timerGpsMovil10s = null;
+      }
     }
 
     // ==========================================
@@ -4967,46 +5295,48 @@
       return "PENDIENTE DE LLEGADA";
     }
 
-    function reportarGpsPeriodicoMovil() {
+    function reportarGpsPeriodicoMovil(silencioso = false) {
       const cfgApp = (DB_LOCAL.configuracion && DB_LOCAL.configuracion.permisosAppMovil) || {};
-      if (cfgApp.requerirUbicacion === false || !navigator.geolocation) return;
+      if (cfgApp.requerirUbicacion === false) return;
+      if (!navigator.geolocation) {
+        estadoGpsDetalladoMovil = 'GPS DESACTIVADO';
+        if (!silencioso) mostrarToast("GPS desactivado o no soportado en este navegador.", "warning");
+        return;
+      }
       navigator.geolocation.getCurrentPosition((pos) => {
-        permisoGpsMovilEstado = 'concedido';
-        const f = obtenerPersonalMovilActual();
-        const ahoraStr = new Date().toLocaleString('es-PE');
-        if (f) {
-          f.latitud = pos.coords.latitude;
-          f.longitud = pos.coords.longitude;
-          f.gps_real_reportado = true;
-          f.ultima_ubicacion_fecha = ahoraStr;
-          DB_LOCAL.ubicaciones = DB_LOCAL.ubicaciones || [];
-          DB_LOCAL.ubicaciones.unshift({
-            id_ubicacion: "UBI-" + Date.now(),
-            cod_servicio: servicioActivoSeleccionado ? servicioActivoSeleccionado.cod_servicio : (f.servicio_activo_cod || ""),
-            id_empresa: f.id_empresa,
-            id_conductor: f.id_conductor,
-            usuario: f.usuario_login || f.nombre,
-            tipo_reporte: "PERIODICO_RUTA",
-            latitud: pos.coords.latitude,
-            longitud: pos.coords.longitude,
-            fecha_hora: ahoraStr,
-            timestamp: Date.now(),
-            disponibilidad_gps: "ACTIVO"
-          });
-          guardarBaseDatosLocal(false);
+        registrarPosicionGpsEnSistema(pos);
+        if (!silencioso) {
+          mostrarToast(`GPS actualizado (${estadoGpsDetalladoMovil} ±${Math.round(pos.coords.accuracy || 10)}m)`, "success");
         }
-      }, () => { permisoGpsMovilEstado = 'denegado'; }, { timeout: 6000 });
+      }, (err) => {
+        if (err && err.code === 1) {
+          permisoGpsMovilEstado = 'denegado';
+          estadoGpsDetalladoMovil = 'PERMISO DENEGADO';
+          if (!silencioso) mostrarToast("Permiso de ubicación denegado. Habilítalo en Ajustes.", "warning");
+        } else {
+          permisoGpsMovilEstado = 'desactivado';
+          estadoGpsDetalladoMovil = 'GPS DESACTIVADO';
+          if (!silencioso) mostrarToast("No se pudo obtener señal GPS.", "warning");
+        }
+      }, { enableHighAccuracy: true, timeout: 7000, maximumAge: 5000 });
     }
 
     function abrirPortalConductor() {
       document.getElementById("sidebar-navy").classList.add("hidden");
       const main = document.getElementById("main-stage-area");
       if (!main) return;
+      if (typeof conectarSyncServidorLocal === "function") conectarSyncServidorLocal();
+
+      const esAdminVista = typeof esPerfilAdministrador === "function" && esPerfilAdministrador();
+      const rolNorm = String((sesionActual && sesionActual.rol) || "").toUpperCase();
+      if (rolNorm === "CONDUCTOR" || rolNorm === "AUXILIAR") {
+        iniciarSeguimientoContinuoGps();
+      }
 
       const cndFicha = obtenerPersonalMovilActual() || {
         id_conductor: (sesionActual && sesionActual.id_conductor) || "PER-MOVIL",
         codigo: (sesionActual && sesionActual.codigo) || "-",
-        cargo: (sesionActual && (String(sesionActual.rol || "").includes("AUX") ? "Auxiliar" : "Conductor")) || "Conductor",
+        cargo: esAdminVista ? "Administrador (App)" : ((sesionActual && (String(sesionActual.rol || "").includes("AUX") ? "Auxiliar" : "Conductor")) || "Conductor"),
         nombre: (sesionActual && sesionActual.nombre) || (sesionActual && sesionActual.usuario) || "Operador",
         dni: (sesionActual && sesionActual.dni) || "-",
         licencia: "-",
@@ -5016,8 +5346,14 @@
       };
 
       const esConductor = (cndFicha.cargo || 'Conductor').toLowerCase() === 'conductor';
-      const misServicios = obtenerServiciosMovilAsignados(cndFicha);
+      const misServicios = esAdminVista
+        ? (DB_LOCAL.servicios || []).filter(s => !servicioEstaEliminado(s) && !servicioEstaFinalizado(s) && !['anulado', 'cancelado'].includes(String(s.estado || '').toLowerCase()) && (!sesionActual.id_empresa || sesionActual.id_empresa === 'TODAS' || s.id_empresa === sesionActual.id_empresa || s.id_empresa === 'TODAS'))
+        : obtenerServiciosMovilAsignados(cndFicha);
       if (navigator.onLine && estadoSyncMovil === 'SIN_CONEXION') estadoSyncMovil = 'SINCRONIZADO';
+
+      const gpsLabelColor = permisoGpsMovilEstado === 'denegado' || permisoGpsMovilEstado === 'desactivado'
+        ? 'bg-rose-50 border-rose-200 text-rose-800'
+        : 'bg-emerald-50 border-emerald-200 text-emerald-900';
 
       main.innerHTML = `
         <div class="max-w-md mx-auto w-full p-4 flex flex-col min-h-full space-y-3">
@@ -5028,10 +5364,18 @@
                 <span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-turquoise-500/20 text-turquoise-300 border border-turquoise-500/30">${(cndFicha.cargo || 'CONDUCTOR').toUpperCase()}</span>
                 <h2 class="text-sm font-extrabold text-white leading-tight truncate mt-1">${cndFicha.nombre}</h2>
               </div>
-              <button type="button" onclick="cerrarSesionCompleta()" class="px-3 py-1.5 bg-navy-800 hover:bg-rose-600 text-white rounded-xl text-xs font-bold flex items-center space-x-1 shrink-0 transition cursor-pointer">
-                <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
-                <span>Salir</span>
-              </button>
+              <div class="flex items-center space-x-1.5 shrink-0">
+                ${esAdminVista ? `
+                  <button type="button" onclick="volverDesdeConductor()" class="px-3 py-1.5 bg-turquoise-600 hover:bg-turquoise-500 text-white rounded-xl text-xs font-bold flex items-center space-x-1 transition cursor-pointer">
+                    <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
+                    <span>Portal Web</span>
+                  </button>
+                ` : ''}
+                <button type="button" onclick="cerrarSesionCompleta()" class="px-3 py-1.5 bg-navy-800 hover:bg-rose-600 text-white rounded-xl text-xs font-bold flex items-center space-x-1 transition cursor-pointer">
+                  <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+                  <span>Salir</span>
+                </button>
+              </div>
             </div>
             <div class="grid grid-cols-2 gap-1.5 text-[11px] text-slate-300 pt-1.5 border-t border-navy-800 font-mono">
               <div><span class="text-[9px] text-slate-400 block">DNI</span><strong>${cndFicha.dni || '-'}</strong></div>
@@ -5040,14 +5384,22 @@
             </div>
           </div>
 
-          <!-- Estado de Sincronización en tiempo real -->
+          <!-- Estado de Sincronización Automática y Permisos GPS (10s) -->
           ${renderizarBadgeSyncMovil()}
+
+          <div id="box-movil-permisos" class="px-3 py-2 rounded-2xl border ${gpsLabelColor} text-[11px] flex items-center justify-between gap-2">
+            <div>
+              <strong class="block font-black">GPS Tiempo Real (cada 10s): ${estadoGpsDetalladoMovil}</strong>
+              <span class="text-[10px]">${permisoGpsMovilEstado === 'denegado' ? 'Permiso denegado: no se registrarán coordenadas hasta habilitarlo.' : 'Ubicación, cámara, fotos y notificaciones integradas.'}</span>
+            </div>
+            <button type="button" onclick="solicitarPermisoGpsTiempoReal(); reportarGpsPeriodicoMovil(false);" class="px-2.5 py-1 bg-navy-900 text-white rounded-lg text-[10px] font-bold shrink-0 cursor-pointer">GPS</button>
+          </div>
 
           <!-- Encabezado MIS SERVICIOS + Botón BUSCAR SERVICIO -->
           <div class="flex items-center justify-between bg-white px-4 py-3 rounded-2xl border border-slate-200 shadow-2xs gap-2">
             <div>
-              <span class="font-black text-navy-900 text-xs block">MIS SERVICIOS</span>
-              <span class="text-[11px] text-slate-500">${misServicios.length} servicio(s) asignado(s)</span>
+              <span class="font-black text-navy-900 text-xs block">${esAdminVista ? 'SUPERVISIÓN DE SERVICIOS' : 'MIS SERVICIOS'}</span>
+              <span class="text-[11px] text-slate-500">${misServicios.length} servicio(s) activo(s) • Sync automática activa</span>
             </div>
             <button type="button" onclick="buscarServiciosMovilManual()" class="px-3.5 py-2 bg-navy-900 hover:bg-turquoise-600 text-white rounded-xl text-xs font-black flex items-center space-x-1.5 transition cursor-pointer">
               <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
@@ -5061,7 +5413,7 @@
               <div class="bg-white rounded-3xl p-7 border border-slate-200 text-center space-y-2 shadow-xs">
                 <i data-lucide="truck" class="w-9 h-9 text-slate-300 mx-auto"></i>
                 <p class="text-xs font-extrabold text-navy-900">No tienes servicios asignados actualmente</p>
-                <p class="text-[11px] text-slate-500">Presiona BUSCAR SERVICIO para consultar nuevas programaciones o cambios de asignación.</p>
+                <p class="text-[11px] text-slate-500">Las nuevas asignaciones de Programación aparecerán automáticamente aquí.</p>
               </div>
             ` : misServicios.map(srv => renderizarTarjetaServicioConductor(srv)).join('')}
           </div>
@@ -5451,20 +5803,137 @@
       }).join('');
     }
 
+    let timerAutoguardadoParadaMovil = null;
+
+    function programarAutoguardadoParadaMovil() {
+      const lbl = document.getElementById("lbl-autoguardado-movil");
+      if (lbl) lbl.textContent = "Guardando...";
+      if (timerAutoguardadoParadaMovil) clearTimeout(timerAutoguardadoParadaMovil);
+      timerAutoguardadoParadaMovil = setTimeout(() => autoguardarAtencionParadaMovil('comentario'), 350);
+    }
+
+    function autoguardarAtencionParadaMovil(origen = 'auto') {
+      const codServicio = (document.getElementById("movil-par-cod") || {}).value;
+      const tipo = (document.getElementById("movil-par-tipo") || {}).value;
+      const idx = Number((document.getElementById("movil-par-idx") || {}).value);
+      if (!codServicio) return;
+
+      const srv = (DB_LOCAL.servicios || []).find(s => s.cod_servicio === codServicio);
+      if (!srv) return;
+      const lista = tipo === 'carga' ? srv.puntos_carga : (Array.isArray(srv.puntos_descarga) && srv.puntos_descarga.length ? srv.puntos_descarga : srv.paradas);
+      const punto = lista && lista[idx];
+      if (!punto || punto.cerrado || !punto.llegada_registrada) return;
+
+      const comentarios = (document.getElementById("movil-par-comentarios")?.value || "").trim();
+      const estadoSel = (document.getElementById("movil-par-estado")?.value || "").trim();
+      const cnd = obtenerPersonalMovilActual();
+      const ahora = new Date().toLocaleString('es-PE');
+      const usrNom = cnd ? cnd.nombre : (sesionActual ? sesionActual.nombre : 'Operador');
+
+      if (estadoSel) {
+        punto.estado_atencion = estadoSel;
+        punto.resultado = estadoSel;
+        punto.estado = estadoSel;
+      }
+      punto.comentarios = comentarios;
+      punto.estado_destino = "EN ATENCIÓN";
+      punto.fotos = fotosTempParadaMovil.map(f => typeof f === 'string'
+        ? { url: f, fecha_hora: ahora, usuario: usrNom, tipo_atencion: estadoSel || 'EN ATENCIÓN' }
+        : { ...f, tipo_atencion: estadoSel || f.tipo_atencion || 'EN ATENCIÓN' });
+
+      // Registrar fotos en DB_LOCAL.evidencias de forma idempotente sin duplicados
+      if (punto.fotos.length > 0) {
+        DB_LOCAL.evidencias = DB_LOCAL.evidencias || [];
+        punto.fotos.forEach((fObj, k) => {
+          const idEv = fObj.id_evidencia || `EVD-${codServicio}-${tipo}-${idx}-${k}`;
+          fObj.id_evidencia = idEv;
+          const idxEv = DB_LOCAL.evidencias.findIndex(e => e.id_evidencia === idEv);
+          const evRec = {
+            id_evidencia: idEv,
+            cod_servicio: codServicio,
+            id_empresa: srv.id_empresa,
+            id_conductor: cnd ? cnd.id_conductor : srv.id_conductor,
+            conductor: fObj.usuario || usrNom,
+            tipo_evidencia: `${tipo === 'carga' ? 'Carga' : 'Descarga'} (${estadoSel || 'EN ATENCIÓN'})`,
+            parada: punto.origen || punto.destino || punto.nombre,
+            id_punto: punto.id || "",
+            observacion: comentarios,
+            url_foto: fObj.url,
+            fecha_captura: fObj.fecha_hora || ahora,
+            latitud: gpsActual && gpsActual.disponible ? gpsActual.lat : null,
+            longitud: gpsActual && gpsActual.disponible ? gpsActual.lng : null
+          };
+          if (idxEv >= 0) DB_LOCAL.evidencias[idxEv] = { ...DB_LOCAL.evidencias[idxEv], ...evRec };
+          else DB_LOCAL.evidencias.unshift(evRec);
+
+          if (origen === 'foto' && !fObj._sincronizada && typeof encolarPendiente === "function") {
+            fObj._sincronizada = true;
+            encolarPendiente({
+              id_operacion: `OP-${idEv}`,
+              action: "conductor/subir_evidencia",
+              id_evidencia: idEv,
+              id_empresa: srv.id_empresa,
+              cod_servicio: codServicio,
+              parada: punto.origen || punto.destino || punto.nombre,
+              tipo_evidencia: evRec.tipo_evidencia,
+              conductor: evRec.conductor,
+              tracto: srv.placa_tracto || "",
+              carreta: srv.placa_carreta || "",
+              observacion: comentarios,
+              fecha_hora_captura: evRec.fecha_captura,
+              foto_base64: fObj.url,
+              latitud: evRec.latitud,
+              longitud: evRec.longitud
+            });
+          }
+        });
+      }
+
+      srv._localUpdatedAt = Date.now();
+      if (typeof encolarPendiente === "function") {
+        const opKey = `AUTO-${codServicio}-${tipo}-${idx}`;
+        const colaLimpia = leerPendientes().filter(it => !(it && it.payload && it.payload.id_operacion === opKey));
+        guardarPendientes(colaLimpia);
+        encolarPendiente({
+          id_operacion: opKey,
+          action: "supervisor/asignar_ruta",
+          cod_servicio: srv.cod_servicio,
+          id_empresa: srv.id_empresa,
+          estado: srv.estado,
+          puntos_carga: srv.puntos_carga,
+          puntos_descarga: srv.puntos_descarga,
+          km_actual: srv.km_actual
+        });
+      }
+
+      actualizarEstadoSyncMovil(navigator.onLine ? 'SINCRONIZANDO' : 'SIN_CONEXION');
+      guardarBaseDatosLocal(true);
+      if (navigator.onLine) {
+        setTimeout(() => { if (estadoSyncMovil === 'SINCRONIZANDO') actualizarEstadoSyncMovil('SINCRONIZADO'); }, 450);
+      }
+      const lbl = document.getElementById("lbl-autoguardado-movil");
+      if (lbl) lbl.textContent = `Guardado automático ✓ (${new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`;
+    }
+
     function capturarFotoParadaMovil(input) {
       const files = Array.from((input && input.files) || []);
       if (files.length === 0) return;
       const cnd = obtenerPersonalMovilActual();
       const usrNom = cnd ? cnd.nombre : (sesionActual ? sesionActual.nombre : 'Operador');
-      files.forEach(file => {
+      const codServicio = (document.getElementById("movil-par-cod") || {}).value || 'SRV';
+      const tipo = (document.getElementById("movil-par-tipo") || {}).value || 'parada';
+      const idx = (document.getElementById("movil-par-idx") || {}).value || '0';
+      files.forEach((file, fIdx) => {
         const reader = new FileReader();
         reader.onload = (e) => {
           fotosTempParadaMovil.push({
+            id_evidencia: `EVD-${codServicio}-${tipo}-${idx}-${Date.now()}-${fIdx}`,
             url: e.target.result,
             fecha_hora: new Date().toLocaleString('es-PE'),
             usuario: usrNom
           });
           renderizarMiniaturasParadaMovil();
+          autoguardarAtencionParadaMovil('foto');
         };
         reader.readAsDataURL(file);
       });
@@ -5781,7 +6250,13 @@
           ${itemMenu('reportes', '09', 'bar-chart-3', 'REPORTES', 'Informes y exportaciones', 'reportes')}
         </div>
 
-        <div class="pt-3 mt-3 border-t border-navy-800">
+        <div class="pt-3 mt-3 border-t border-navy-800 space-y-1.5">
+          ${esPerfilAdministrador() ? `
+            <button onclick="abrirPortalConductor()" class="w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl bg-turquoise-500/15 hover:bg-turquoise-500/25 text-turquoise-300 border border-turquoise-500/30 font-bold transition cursor-pointer">
+              <i data-lucide="smartphone" class="w-4 h-4 text-turquoise-400"></i>
+              <span class="text-xs font-bold">App Móvil (Admin)</span>
+            </button>
+          ` : ''}
           <button onclick="abrirModalFlujoOperativo()" class="w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl text-slate-400 hover:text-turquoise-400 hover:bg-navy-800 font-medium transition cursor-pointer">
             <i data-lucide="git-merge" class="w-4 h-4 text-turquoise-400"></i>
             <span class="text-xs font-bold">Flujo del Sistema</span>
@@ -6300,8 +6775,17 @@ function renderizarModulo07Monitoreo(main, empId) {
     const srv = srvActivos.find(s => s.cod_servicio === p.servicio_activo_cod);
     const tsMs = ultUbi ? Number(ultUbi.timestamp || 0) : Number(p.gps_timestamp || 0);
     const minsAntig = tsMs > 0 ? Math.round((Date.now() - tsMs) / 60000) : null;
-    const esAntiguo = minsAntig !== null && minsAntig > 60;
-    const tipoSenal = ultUbi && String(ultUbi.tipo || '').toLowerCase().includes('llegada') ? 'GPS Llegada a destino' : 'GPS Periódico en ruta';
+    const esAntiguo = minsAntig !== null && minsAntig > 5;
+    const tipoSenal = ultUbi && String(ultUbi.tipo_reporte || ultUbi.tipo || '').toLowerCase().includes('llegada') ? 'GPS Llegada a destino' : 'GPS Periódico en ruta';
+    let estadoGpsStr = 'SIN UBICACIÓN REPORTADA';
+    if (tieneGpsReal) {
+      if (esAntiguo) estadoGpsStr = 'UBICACIÓN DESACTUALIZADA';
+      else if (ultUbi && ultUbi.estado_gps) estadoGpsStr = ultUbi.estado_gps;
+      else if (p.gps_estado) estadoGpsStr = p.gps_estado;
+      else estadoGpsStr = 'EN MOVIMIENTO';
+    } else if (p.gps_estado) {
+      estadoGpsStr = p.gps_estado;
+    }
 
     if (filtroCategoriaPersonalMonitoreo === 'ASIGNADO' && p.disponibilidad_operativa !== 'Asignado') return;
     if (filtroCategoriaPersonalMonitoreo === 'DISPONIBLE' && p.disponibilidad_operativa !== 'Disponible') return;
@@ -6319,6 +6803,7 @@ function renderizarModulo07Monitoreo(main, empId) {
       esAntiguo,
       minsAntig,
       tipoSenal,
+      estadoGpsStr,
       servicio: srv
     });
   });
@@ -6401,10 +6886,11 @@ function renderizarModulo07Monitoreo(main, empId) {
             <button type="button" onclick="centrarMapaEnPersonal('${u.personal.id_conductor}')" class="text-left p-2.5 rounded-xl border transition cursor-pointer ${u.tieneGpsReal ? (u.esAntiguo ? 'bg-amber-50/60 border-amber-200 hover:border-amber-400' : 'bg-emerald-50/50 border-emerald-200 hover:border-emerald-400') : 'bg-slate-50 border-slate-200 hover:border-slate-300'} flex items-center justify-between gap-2">
               <div class="min-w-0">
                 <strong class="text-navy-900 block truncate">${u.personal.nombre} <span class="text-[10px] font-normal text-slate-500">(${u.personal.cargo || 'Conductor'})</span></strong>
+                <span class="inline-block px-1.5 py-0.2 rounded text-[9px] font-black ${u.estadoGpsStr === 'EN MOVIMIENTO' ? 'bg-emerald-100 text-emerald-800' : u.estadoGpsStr === 'DETENIDO' ? 'bg-sky-100 text-sky-800' : u.estadoGpsStr === 'UBICACIÓN DESACTUALIZADA' ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-700'}">${u.estadoGpsStr}</span>
                 ${u.tieneGpsReal
                   ? `<span class="text-[10px] ${u.esAntiguo ? 'text-amber-800' : 'text-emerald-800'} font-mono block truncate">${u.tipoSenal}: ${u.lat.toFixed(4)}, ${u.lng.toFixed(4)}</span>
-                     <span class="text-[9px] text-slate-500 block">${u.fechaHora} ${u.esAntiguo ? '(señal anterior >60m)' : ''}</span>`
-                  : `<span class="text-[10px] font-bold text-slate-500">SIN UBICACIÓN REPORTADA</span>`
+                     <span class="text-[9px] text-slate-500 block">${u.fechaHora}</span>`
+                  : `<span class="text-[10px] font-bold text-slate-500 block">SIN UBICACIÓN REPORTADA</span>`
                 }
               </div>
               <span class="px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold bg-white border border-slate-200 shrink-0">${u.servicio ? u.servicio.cod_servicio : 'Libre'}</span>
@@ -6516,10 +7002,116 @@ function renderizarModulo07Monitoreo(main, empId) {
           `}
         </div>
       </div>
+
+      <!-- 8. HISTORIAL DE RECORRIDOS GPS (Conductor, Auxiliar, Unidad, Servicio y Fecha) -->
+      <div class="bg-white rounded-3xl border border-slate-200 p-4 space-y-3 text-xs">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h3 class="font-black text-navy-900 uppercase text-[11px]">Historial de Recorridos GPS (Cada 10s y Llegadas)</h3>
+            <span class="text-[10px] text-slate-500">Filtra por conductor, auxiliar, placa, servicio o fecha y traza la ruta en el mapa superior</span>
+          </div>
+          <button type="button" onclick="filtrarYTrazarHistorialGps(true)" class="px-3.5 py-2 bg-turquoise-600 hover:bg-turquoise-500 text-white rounded-xl font-bold text-[11px] cursor-pointer shrink-0">
+            Trazar Recorrido en Mapa
+          </button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+          <input type="text" id="mon-hist-personal" oninput="filtrarYTrazarHistorialGps(false)" placeholder="Conductor o auxiliar..." class="p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+          <input type="text" id="mon-hist-placa" oninput="filtrarYTrazarHistorialGps(false)" placeholder="Unidad / Placa..." class="p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+          <input type="text" id="mon-hist-servicio" oninput="filtrarYTrazarHistorialGps(false)" placeholder="Código de servicio..." class="p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+          <input type="date" id="mon-hist-fecha" onchange="filtrarYTrazarHistorialGps(false)" class="p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+        </div>
+        <div id="mon-hist-tbody" class="max-h-56 overflow-y-auto divide-y divide-slate-100"></div>
+      </div>
     </div>
   `;
 
-  setTimeout(() => inicializarLeafletMonitoreo(ubicacionesReales, destinosActivosMapa), 60);
+  setTimeout(() => {
+    inicializarLeafletMonitoreo(ubicacionesReales, destinosActivosMapa);
+    filtrarYTrazarHistorialGps(false);
+  }, 60);
+}
+
+let mapaMonitoreoPolyline = null;
+
+function filtrarYTrazarHistorialGps(trazarEnMapa = false) {
+  const cont = document.getElementById("mon-hist-tbody");
+  if (!cont) return;
+  const qPers = String((document.getElementById("mon-hist-personal") || {}).value || "").trim().toLowerCase();
+  const qPlaca = String((document.getElementById("mon-hist-placa") || {}).value || "").trim().toLowerCase();
+  const qSrv = String((document.getElementById("mon-hist-servicio") || {}).value || "").trim().toLowerCase();
+  const qFecha = String((document.getElementById("mon-hist-fecha") || {}).value || "").trim();
+
+  const lista = (DB_LOCAL.ubicaciones || []).filter(ub => {
+    if (!ub || !ub.latitud || Math.abs(Number(ub.latitud)) < 0.01) return false;
+    const srv = ub.cod_servicio ? (DB_LOCAL.servicios || []).find(s => s.cod_servicio === ub.cod_servicio) : null;
+    const persStr = `${ub.conductor_nombre || ''} ${ub.usuario || ''} ${ub.auxiliar_nombre || ''} ${srv ? (srv.conductor_nombre + ' ' + (srv.auxiliar || '')) : ''}`.toLowerCase();
+    const placaStr = `${ub.placa || ''} ${srv ? (srv.placa_tracto || '') : ''}`.toLowerCase();
+    if (qPers && !persStr.includes(qPers)) return false;
+    if (qPlaca && !placaStr.includes(qPlaca)) return false;
+    if (qSrv && !String(ub.cod_servicio || '').toLowerCase().includes(qSrv)) return false;
+    if (qFecha) {
+      const isoU = normalizarFechaISO(ub.fecha_hora_captura || ub.fecha_hora || '');
+      if (isoU && isoU !== qFecha) return false;
+    }
+    return true;
+  }).sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0));
+
+  if (lista.length === 0) {
+    cont.innerHTML = `<p class="py-4 text-center text-slate-400">Sin coordenadas GPS registradas para los filtros seleccionados.</p>`;
+  } else {
+    cont.innerHTML = lista.slice(0, 60).map(ub => `
+      <div class="py-2 flex items-center justify-between gap-2 text-[11px]">
+        <div>
+          <strong class="text-navy-900">${ub.conductor_nombre || ub.usuario || 'Operador'}</strong>
+          <span class="font-mono text-indigo-700 font-bold ml-1">${ub.cod_servicio || 'Sin servicio'}</span>
+          <span class="text-slate-500 ml-1">${ub.placa ? '(' + ub.placa + ')' : ''} • ${ub.estado_gps || ub.tipo_reporte || 'GPS'}</span>
+          <div class="font-mono text-[10px] text-slate-500">${Number(ub.latitud).toFixed(5)}, ${Number(ub.longitud).toFixed(5)} • ±${Math.round(ub.precision_metros || 10)}m</div>
+        </div>
+        <span class="font-mono text-[10px] text-slate-400 shrink-0">${ub.fecha_hora_captura || ub.fecha_hora || '-'}</span>
+      </div>
+    `).join('');
+  }
+
+  if (trazarEnMapa && mapaMonitoreoInstance && typeof L !== "undefined") {
+    if (mapaMonitoreoPolyline) {
+      try { mapaMonitoreoInstance.removeLayer(mapaMonitoreoPolyline); } catch (e) {}
+      mapaMonitoreoPolyline = null;
+    }
+    const pts = lista.slice().reverse().map(u => [Number(u.latitud), Number(u.longitud)]);
+    if (pts.length > 0) {
+      mapaMonitoreoPolyline = L.polyline(pts, { color: '#0d9488', weight: 4, opacity: 0.85 }).addTo(mapaMonitoreoInstance);
+      mapaMonitoreoInstance.fitBounds(mapaMonitoreoPolyline.getBounds(), { padding: [30, 30] });
+      mostrarToast(`Recorrido trazado (${pts.length} puntos GPS).`, "success");
+    } else {
+      mostrarToast("No hay puntos GPS válidos para trazar.", "warning");
+    }
+  }
+}
+
+function actualizarMarcadoresMonitoreoEnVivo() {
+  if (!mapaMonitoreoInstance || typeof L === "undefined") return;
+  (DB_LOCAL.conductores || []).forEach(p => {
+    if (!p || p.eliminado || !p.latitud || !p.longitud || Math.abs(Number(p.latitud)) < 0.01) return;
+    const item = mapaMonitoreoMarkersByConductor.get(p.id_conductor);
+    const srv = (DB_LOCAL.servicios || []).find(s => s.cod_servicio === p.servicio_activo_cod);
+    const popupHtml = `
+      <div style="font-size:12px;">
+        <strong>${p.nombre}</strong> (${p.cargo || 'Conductor'})<br>
+        ${srv && srv.auxiliar ? `Auxiliar: <b>${srv.auxiliar}</b><br>` : ''}
+        Servicio: <b>${srv ? srv.cod_servicio : 'Sin servicio'}</b><br>
+        ${srv ? `Cliente: ${srv.cliente || '-'} • Placa: <b>${srv.placa_tracto || '-'}</b> • Estado: ${srv.estado}<br>` : ''}
+        Estado GPS: <b>${p.gps_estado || 'EN MOVIMIENTO'}</b><br>
+        Coords: ${Number(p.latitud).toFixed(5)}, ${Number(p.longitud).toFixed(5)}<br>
+        Última señal: ${p.ultima_ubicacion_fecha || p.ultima_actualizacion || 'Ahora'}
+      </div>
+    `;
+    if (item && item.marker) {
+      item.marker.setLatLng([Number(p.latitud), Number(p.longitud)]);
+      item.marker.setPopupContent(popupHtml);
+      item.lat = Number(p.latitud);
+      item.lng = Number(p.longitud);
+    }
+  });
 }
 
 function inicializarLeafletMonitoreo(ubicacionesReales, destinosActivosMapa = []) {
@@ -6530,6 +7122,7 @@ function inicializarLeafletMonitoreo(ubicacionesReales, destinosActivosMapa = []
       mapaMonitoreoInstance.remove();
       mapaMonitoreoInstance = null;
     }
+    mapaMonitoreoPolyline = null;
     mapaMonitoreoMarkersByConductor = new Map();
     const coordsValidas = (ubicacionesReales || []).filter(u => u.tieneGpsReal && u.lat && u.lng);
     const center = coordsValidas.length > 0
@@ -6546,10 +7139,12 @@ function inicializarLeafletMonitoreo(ubicacionesReales, destinosActivosMapa = []
       m.bindPopup(`
         <div style="font-size:12px;">
           <strong>${u.personal.nombre}</strong> (${u.personal.cargo || 'Conductor'})<br>
+          ${u.servicio && u.servicio.auxiliar ? `Auxiliar: <b>${u.servicio.auxiliar}</b><br>` : ''}
           Servicio: <b>${u.servicio ? u.servicio.cod_servicio : 'Sin servicio'}</b><br>
-          ${u.servicio ? `Cliente: ${u.servicio.cliente || '-'} • Placa: <b>${u.servicio.placa_tracto || '-'}</b><br>` : ''}
-          Tipo señal: ${u.tipoSenal}<br>
-          Última señal: ${u.fechaHora} ${u.esAntiguo ? '(Antigua >60m)' : ''}
+          ${u.servicio ? `Cliente: ${u.servicio.cliente || '-'} • Placa: <b>${u.servicio.placa_tracto || '-'}</b> • Estado: ${u.servicio.estado}<br>` : ''}
+          Estado GPS: <b>${u.estadoGpsStr}</b> (${u.tipoSenal})<br>
+          Ubicación actual: ${u.lat.toFixed(5)}, ${u.lng.toFixed(5)}<br>
+          Última actualización: ${u.fechaHora}
         </div>
       `);
       mapaMonitoreoMarkersByConductor.set(u.personal.id_conductor, { marker: m, lat: u.lat, lng: u.lng });
@@ -8250,12 +8845,23 @@ function reabrirParadaServicioAdmin(codServicio, tipo, idx) {
 
   s.eventos_historial = s.eventos_historial || [];
   s.eventos_historial.unshift({
-    evento: `Destino reabierto (${punto.origen || punto.destino})`,
-    observacion: `${registroReapertura.motivo}`,
+    evento: `[Modificación Administrativa] Destino reabierto (${punto.origen || punto.destino})`,
+    observacion: `Motivo: ${registroReapertura.motivo}`,
     usuario: registroReapertura.admin,
     fecha_hora: `${registroReapertura.fecha} ${registroReapertura.hora}`
   });
-  registrarEventoAuditoria("Reapertura Destino", `${codServicio} • ${punto.origen || punto.destino}: ${registroReapertura.motivo}`, "Servicios");
+  s.cambios_asignacion = s.cambios_asignacion || [];
+  s.cambios_asignacion.unshift({
+    cod_servicio: codServicio,
+    tipo: "MODIFICACION_ADMINISTRATIVA",
+    es_administrativa: true,
+    detalle: `Destino #${punto.orden || idx + 1} (${punto.origen || punto.destino}): CERRADO → REABIERTO`,
+    motivo: registroReapertura.motivo,
+    usuario: registroReapertura.admin,
+    fecha_hora: `${registroReapertura.fecha} ${registroReapertura.hora}`
+  });
+  s._localUpdatedAt = Date.now();
+  registrarEventoAuditoria("Modificación Administrativa", `${codServicio} • Reapertura destino ${punto.origen || punto.destino}: ${registroReapertura.motivo}`, "Servicios");
   guardarBaseDatosLocal();
   mostrarToast("Punto reabierto correctamente para atención en App Móvil.", "success");
 
@@ -8703,12 +9309,15 @@ function abrirModalDetalleServicioOficial(codServicio) {
         <!-- CAMBIOS DE ASIGNACIÓN -->
         ${Array.isArray(s.cambios_asignacion) && s.cambios_asignacion.length > 0 ? `
           <div class="p-3.5 bg-white rounded-2xl border border-slate-200 text-xs space-y-2">
-            <strong class="text-navy-900 font-black uppercase text-[11px] block">Historial de Cambios de Asignación (${s.cambios_asignacion.length})</strong>
+            <strong class="text-navy-900 font-black uppercase text-[11px] block">Historial de Cambios de Asignación y Correcciones (${s.cambios_asignacion.length})</strong>
             <div class="space-y-1.5">
               ${s.cambios_asignacion.map(ca => `
-                <div class="p-2 bg-slate-50 rounded-xl border border-slate-100 text-[10px] flex items-center justify-between gap-2">
+                <div class="p-2 bg-slate-50 rounded-xl border ${ca.es_administrativa || ca.tipo === 'MODIFICACION_ADMINISTRATIVA' ? 'border-blue-200 bg-blue-50/40' : 'border-slate-100'} text-[10px] flex items-center justify-between gap-2">
                   <div>
-                    <strong class="text-navy-900 block">${ca.detalle || ca.campo || 'Cambio de asignación'}</strong>
+                    <div class="flex items-center gap-1.5">
+                      ${(ca.es_administrativa || ca.tipo === 'MODIFICACION_ADMINISTRATIVA') ? `<span class="px-1.5 py-0.2 rounded bg-blue-100 text-blue-800 font-black text-[9px]">MODIFICACIÓN ADMINISTRATIVA</span>` : ''}
+                      <strong class="text-navy-900">${ca.detalle || ca.campo || 'Cambio de asignación'}</strong>
+                    </div>
                     <span class="text-slate-500">Por: ${ca.usuario || '-'} ${ca.motivo ? '• Motivo: ' + ca.motivo : ''}</span>
                   </div>
                   <span class="font-mono text-slate-400 shrink-0">${ca.fecha_hora || ''}</span>
@@ -8744,13 +9353,15 @@ function abrirModalDetalleServicioOficial(codServicio) {
             </span>
           </div>
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            ${fotosSrv.length === 0 ? `<p class="text-xs text-slate-400 col-span-4 text-center py-4 bg-slate-50 rounded-2xl border border-slate-100">Aún no hay fotos registradas.</p>` : fotosSrv.map(ev => `
+            ${fotosSrv.length === 0 ? `<p class="text-xs text-slate-400 col-span-4 text-center py-4 bg-slate-50 rounded-2xl border border-slate-100">Aún no hay fotos registradas.</p>` : fotosSrv.map((ev, eIdx) => `
               <div class="p-2 bg-slate-50 rounded-xl border border-slate-200 text-center text-[10px] space-y-1">
-                <div class="h-20 w-full rounded-lg overflow-hidden bg-slate-200 cursor-pointer" onclick="ampliarFotoVisor('${ev.url_foto}', '${ev.tipo_evidencia || 'Evidencia'} - ${ev.parada || ''}')">
+                <div class="h-20 w-full rounded-lg overflow-hidden bg-slate-200 cursor-pointer" onclick="ampliarFotoVisor('${ev.url_foto}', '${ev.tipo_evidencia || 'Evidencia'} - ${ev.parada || ''} (${ev.conductor || s.conductor_nombre || ''})')">
                   <img src="${ev.url_foto}" class="w-full h-full object-cover">
                 </div>
                 <strong class="font-bold block text-slate-800 truncate">${ev.parada || ev.tipo_evidencia || 'Foto'}</strong>
+                <span class="text-[9px] text-slate-500 block truncate">${ev.conductor || s.conductor_nombre || '-'}</span>
                 <span class="text-[9px] text-slate-400 block font-mono">${ev.fecha_captura || ''}</span>
+                <a href="${ev.url_foto}" download="Evidencia_${s.cod_servicio}_${eIdx + 1}.jpg" class="inline-block px-2 py-0.5 bg-navy-900 hover:bg-turquoise-600 text-white rounded-md font-bold text-[9px] transition">Descargar</a>
               </div>
             `).join('')}
           </div>
@@ -10594,11 +11205,11 @@ function renderizarModulo07Configuracion(main, empId) {
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div class="p-3 bg-slate-50 rounded-2xl border border-slate-200">
                 <label class="font-bold text-slate-700 block mb-1">Intervalo Sync Web/App (seg):</label>
-                <input type="number" id="cfg-sync-seg" min="10" max="600" value="${Number((cfg.sincronizacion && cfg.sincronizacion.autoSyncSegundos) || 30)}" class="w-full p-2 bg-white border border-slate-200 rounded-xl font-mono font-bold text-navy-900">
+                <input type="number" id="cfg-sync-seg" min="3" max="600" value="${Number((cfg.sincronizacion && cfg.sincronizacion.autoSyncSegundos) || 5)}" class="w-full p-2 bg-white border border-slate-200 rounded-xl font-mono font-bold text-navy-900">
               </div>
               <div class="p-3 bg-slate-50 rounded-2xl border border-slate-200">
                 <label class="font-bold text-slate-700 block mb-1">Intervalo GPS Periódico (seg):</label>
-                <input type="number" id="cfg-gps-seg" min="15" max="600" value="${Number((cfg.sincronizacion && cfg.sincronizacion.intervaloGpsSegundos) || 60)}" class="w-full p-2 bg-white border border-slate-200 rounded-xl font-mono font-bold text-navy-900">
+                <input type="number" id="cfg-gps-seg" min="5" max="600" value="${Number((cfg.sincronizacion && cfg.sincronizacion.intervaloGpsSegundos) || 10)}" class="w-full p-2 bg-white border border-slate-200 rounded-xl font-mono font-bold text-navy-900">
               </div>
               <div class="p-3 bg-slate-50 rounded-2xl border border-slate-200 flex items-center justify-between">
                 <div>
@@ -10696,10 +11307,11 @@ function guardarConfiguracionEmpresaWeb() {
   const inpSync = document.getElementById("cfg-sync-seg");
   if (inpSync) {
     DB_LOCAL.configuracion.sincronizacion = {
-      autoSyncSegundos: Math.max(10, Number(inpSync.value || 30)),
-      intervaloGpsSegundos: Math.max(15, Number((document.getElementById("cfg-gps-seg") || {}).value || 60)),
+      autoSyncSegundos: Math.max(3, Number(inpSync.value || 5)),
+      intervaloGpsSegundos: Math.max(5, Number((document.getElementById("cfg-gps-seg") || {}).value || 10)),
       permitirOffline: !!(document.getElementById("cfg-sync-offline") && document.getElementById("cfg-sync-offline").checked)
     };
+    if (typeof iniciarAutoSyncGoogleSheets === "function") iniciarAutoSyncGoogleSheets();
   }
 
   registrarEventoAuditoria("Configuración", `Parámetros actualizados (Apartado ${pestanaConfiguracionEmpresa})`, "Configuración");
@@ -12394,21 +13006,110 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
       if (modoEditCod) {
         const srvExist = (DB_LOCAL.servicios || []).find(s => s.cod_servicio === modoEditCod);
         if (srvExist) {
-          const cambioPersonalOUnidad = (srvExist.id_conductor !== idCnd || srvExist.placa_tracto !== tracto || srvExist.auxiliar !== aux);
-          if (cambioPersonalOUnidad) {
+          if (servicioEstaFinalizado(srvExist)) {
+            if (!esPerfilAdministrador()) {
+              mostrarToast("No se permite sobrescribir registros de servicios finalizados.", "error");
+              return;
+            }
+            const motivoFinal = prompt(`SERVICIO FINALIZADO (${modoEditCod})\nNo se eliminarán llegadas, evidencias ni kilometrajes.\nIngresa el motivo de corrección administrativa:`);
+            if (!motivoFinal || !motivoFinal.trim()) {
+              mostrarToast("Debes ingresar un motivo administrativo para corregir un servicio finalizado.", "warning");
+              return;
+            }
+            srvExist.motivo_accion = `[MODIFICACIÓN ADMINISTRATIVA] ${motivoFinal.trim()}`;
+          }
+
+          // Preservar registros operativos existentes de cada punto (llegada, fotos, cierre, comentarios)
+          const preservarStops = (nuevos, anteriores, esCarga) => {
+            const antArr = Array.isArray(anteriores) ? anteriores : [];
+            return nuevos.map((p, idxP) => {
+              const prev = antArr.find(a => (a.id && p.id && a.id === p.id) || (a.orden && a.orden === p.orden)) || antArr[idxP];
+              if (!prev) return p;
+              return {
+                ...p,
+                llegada_registrada: Boolean(prev.llegada_registrada || p.llegada_registrada),
+                llegada_fecha_hora: prev.llegada_fecha_hora || p.llegada_fecha_hora || "",
+                llegada_gps: prev.llegada_gps || p.llegada_gps || null,
+                llegada_usuario: prev.llegada_usuario || p.llegada_usuario || "",
+                cerrado: Boolean(prev.cerrado || p.cerrado),
+                estado_destino: prev.cerrado ? "DESTINO CERRADO" : (prev.llegada_registrada ? "LLEGADA REGISTRADA" : p.estado_destino),
+                estado_atencion: prev.cerrado ? (prev.estado_atencion || p.estado_atencion) : (prev.estado_atencion && prev.estado_atencion !== 'PENDIENTE' ? prev.estado_atencion : p.estado_atencion),
+                resultado: prev.resultado || p.resultado || "",
+                comentarios: prev.comentarios || p.comentarios || "",
+                fotos: (Array.isArray(prev.fotos) && prev.fotos.length > 0) ? prev.fotos : (p.fotos || []),
+                fecha_cierre: prev.fecha_cierre || p.fecha_cierre || "",
+                cierre_fecha_hora: prev.cierre_fecha_hora || prev.fecha_cierre || p.cierre_fecha_hora || "",
+                usuario_cierre: prev.usuario_cierre || p.usuario_cierre || "",
+                reabierto_historial: (Array.isArray(prev.reabierto_historial) && prev.reabierto_historial.length > 0) ? prev.reabierto_historial : (p.reabierto_historial || [])
+              };
+            });
+          };
+
+          const cargasPreservadas = preservarStops(cargasValidas, srvExist.puntos_carga, true);
+          const descargasPreservadas = preservarStops(descargasValidas, srvExist.puntos_descarga || srvExist.paradas, false);
+          cargasValidas.splice(0, cargasValidas.length, ...cargasPreservadas);
+          descargasValidas.splice(0, descargasValidas.length, ...descargasPreservadas);
+
+          // Auditoría detallada valor_anterior -> valor_nuevo como Modificación Administrativa
+          const diffs = [];
+          const cmpCampo = (etiqueta, vAnt, vNvo) => {
+            const a = String(vAnt ?? "").trim() || "-";
+            const b = String(vNvo ?? "").trim() || "-";
+            if (a !== b) diffs.push({ campo: etiqueta, valor_anterior: a, valor_nuevo: b });
+          };
+          const nuevoCndNom = cnd ? cnd.nombre : srvExist.conductor_nombre;
+          const nuevoEst = String(srvExist.estado || '').toLowerCase().includes('pendiente')
+            ? 'Programado'
+            : (!servicioYaInicio(srvExist) ? (estadoProgSel || srvExist.estado) : srvExist.estado);
+
+          cmpCampo("Cliente", srvExist.cliente, cliente);
+          cmpCampo("Conductor", srvExist.conductor_nombre, nuevoCndNom);
+          cmpCampo("Auxiliar", srvExist.auxiliar || "Sin auxiliar", aux || "Sin auxiliar");
+          cmpCampo("Placa Tracto", srvExist.placa_tracto, tracto);
+          cmpCampo("Placa Carreta", srvExist.placa_carreta, carreta);
+          cmpCampo("Origen", srvExist.origen, origenPrincipal);
+          cmpCampo("Destino", srvExist.destino || srvExist.parada_actual, destinoPrincipal);
+          cmpCampo("Fecha Prog.", srvExist.fecha_programada, fecha);
+          cmpCampo("Hora Prog.", srvExist.hora_programada, hora);
+          cmpCampo("Estado", srvExist.estado, nuevoEst);
+
+          const usrAdminNom = sesionActual ? (sesionActual.nombre || sesionActual.usuario) : "Administrador";
+          const ahoraMod = new Date().toLocaleString('es-PE');
+          const esAdminEdit = esPerfilAdministrador();
+          const prefijoTipo = esAdminEdit ? "MODIFICACION_ADMINISTRATIVA" : "EDICION_PROGRAMACION";
+
+          if (diffs.length > 0) {
             srvExist.cambios_asignacion = srvExist.cambios_asignacion || [];
             srvExist.cambios_asignacion.unshift({
               cod_servicio: srvExist.cod_servicio,
+              tipo: prefijoTipo,
+              es_administrativa: esAdminEdit,
               conductor_anterior: srvExist.conductor_nombre || "-",
-              conductor_nuevo: cnd ? cnd.nombre : "-",
+              conductor_nuevo: nuevoCndNom || "-",
               auxiliar_anterior: srvExist.auxiliar || "-",
               auxiliar_nuevo: aux || "-",
               placa_anterior: srvExist.placa_tracto || "-",
               placa_nueva: tracto || "-",
-              usuario: sesionActual ? sesionActual.nombre : "Programador",
-              fecha_hora: new Date().toLocaleString('es-PE')
+              detalle: diffs.map(d => `${d.campo}: ${d.valor_anterior} → ${d.valor_nuevo}`).join(" | "),
+              diffs,
+              motivo: srvExist.motivo_accion || (esAdminEdit ? "Corrección / edición administrativa desde Web" : "Edición desde Programación"),
+              usuario: usrAdminNom,
+              fecha_hora: ahoraMod
             });
+            srvExist.eventos_historial = srvExist.eventos_historial || [];
+            srvExist.eventos_historial.unshift({
+              evento: esAdminEdit ? "Modificación Administrativa desde Web" : "Edición de Programación",
+              usuario: usrAdminNom,
+              observacion: diffs.map(d => `${d.campo}: ${d.valor_anterior} → ${d.valor_nuevo}`).join(" • "),
+              fecha_hora: ahoraMod
+            });
+            registrarEventoAuditoria(
+              esAdminEdit ? "Modificación Administrativa" : "Edición Programación",
+              `${codServicio}: ${diffs.map(d => `${d.campo} (${d.valor_anterior} → ${d.valor_nuevo})`).join(", ")}`,
+              "Servicios"
+            );
           }
+
           srvExist.cliente = cliente;
           srvExist.ruc_cliente = ruc;
           srvExist.tipo_operacion = tiposOperacion;
@@ -12420,7 +13121,7 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
           } else if (!servicioYaInicio(srvExist)) {
             srvExist.estado = estadoProgSel || srvExist.estado;
           }
-          srvExist.conductor_nombre = cnd ? cnd.nombre : srvExist.conductor_nombre;
+          srvExist.conductor_nombre = nuevoCndNom;
           srvExist.conductor_dni = cnd ? cnd.dni : srvExist.conductor_dni;
           srvExist.conductor_licencia = cnd ? cnd.licencia : srvExist.conductor_licencia;
           srvExist.auxiliar = aux;
@@ -12430,18 +13131,19 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
           srvExist.origen = origenPrincipal;
           srvExist.destino = destinoPrincipal;
           srvExist.parada_actual = destinoPrincipal;
-          srvExist.cantidad_destinos = descargasValidas.length;
-          srvExist.puntos_carga = cargasValidas;
-          srvExist.puntos_descarga = descargasValidas;
-          srvExist.paradas = descargasValidas;
+          srvExist.cantidad_destinos = descargasPreservadas.length;
+          srvExist.puntos_carga = cargasPreservadas;
+          srvExist.puntos_descarga = descargasPreservadas;
+          srvExist.paradas = descargasPreservadas;
           srvExist.mercancias = mercanciasValidas;
-          srvExist.km_inicial = km;
+          if (!servicioYaInicio(srvExist)) srvExist.km_inicial = km;
           srvExist.fecha_programada = fecha;
           srvExist.hora_programada = hora;
           srvExist.fecha_cita = fechaCita;
           srvExist.instrucciones = obs;
           srvExist._localUpdatedAt = Date.now();
-          registrarAuditoriaProgramacion(codServicio, 'Edición de Programación', `Actualizado: ${origenPrincipal} → ${destinoPrincipal} (${cargasValidas.length} carga(s), ${descargasValidas.length} descarga(s)).`);
+          srvExist.ultima_actualizacion_web = ahoraMod;
+          registrarAuditoriaProgramacion(codServicio, esAdminEdit ? 'Modificación Administrativa' : 'Edición de Programación', `Actualizado: ${origenPrincipal} → ${destinoPrincipal} (${diffs.length} campo(s) modificado(s)).`);
         }
       } else {
         if ((DB_LOCAL.servicios || []).some(s => String(s.cod_servicio || "").toUpperCase() === codServicio)) {
@@ -14629,9 +15331,15 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
     function ampliarFotoVisor(url, titulo) {
       const modal = document.getElementById("modal-visor-foto");
       document.getElementById("img-visor-ampliada").src = url;
+      const safeName = String(titulo || "Evidencia_NexaRuta").replace(/[^a-zA-Z0-9_-]+/g, "_");
       document.getElementById("lbl-visor-datos").innerHTML = `
-        <span class="font-bold">${titulo || 'Evidencia de Transporte'}</span>
-        <span class="text-[10px] text-slate-300 font-mono">Nexa Ruta · Almacenamiento seguro</span>
+        <div>
+          <span class="font-bold block">${titulo || 'Evidencia de Transporte'}</span>
+          <span class="text-[10px] text-slate-300 font-mono">Nexa Ruta · Almacenamiento seguro</span>
+        </div>
+        <a href="${url}" download="${safeName}.jpg" class="px-3.5 py-2 bg-turquoise-600 hover:bg-turquoise-500 text-white rounded-xl font-bold text-xs shrink-0 transition">
+          Descargar Archivo
+        </a>
       `;
       modal.classList.remove("hidden");
       lucide.createIcons();
@@ -18374,7 +19082,7 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
 
         <div>
           <label class="block font-bold text-slate-700 mb-1">Resultado de Atención *</label>
-          <select id="movil-par-estado" class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-navy-900"></select>
+          <select id="movil-par-estado" onchange="autoguardarAtencionParadaMovil('resultado')" class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-navy-900"></select>
         </div>
 
         <div id="box-movil-camara" class="space-y-2">
@@ -18395,8 +19103,11 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
         </div>
 
         <div>
-          <label class="block font-bold text-slate-700 mb-1">Comentarios / Observaciones</label>
-          <textarea id="movil-par-comentarios" rows="3" placeholder="Observaciones en muelle, guías, precintos o incidencias..." class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl resize-y"></textarea>
+          <div class="flex items-center justify-between mb-1">
+            <label class="block font-bold text-slate-700">Comentarios / Observaciones</label>
+            <span id="lbl-autoguardado-movil" class="text-[10px] font-bold text-emerald-700">Guardado automático activo ✓</span>
+          </div>
+          <textarea id="movil-par-comentarios" rows="3" oninput="programarAutoguardadoParadaMovil()" onblur="autoguardarAtencionParadaMovil('comentario')" placeholder="Observaciones en muelle, guías, precintos o incidencias..." class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl resize-y"></textarea>
         </div>
 
         <div class="pt-2 border-t border-slate-100">
