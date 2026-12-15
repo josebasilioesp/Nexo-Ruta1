@@ -1817,7 +1817,14 @@
             if (!cndExistente.id_usuario && u.id) cndExistente.id_usuario = u.id;
             if (!u.id_conductor && cndExistente.id_conductor) u.id_conductor = cndExistente.id_conductor;
             if (u.id_empresa && u.id_empresa !== "TODAS") cndExistente.id_empresa = u.id_empresa;
-            if (u.nombre) cndExistente.nombre = u.nombre;
+            const tsU = Number(u._localUpdatedAt || 0);
+            const tsC = Number(cndExistente._localUpdatedAt || 0);
+            const mismoLogin = !cndExistente.usuario_login || !uLog || String(cndExistente.usuario_login).toLowerCase() === uLog;
+            if (u.nombre && mismoLogin && (!cndExistente.nombre || tsU > tsC)) {
+              cndExistente.nombre = u.nombre;
+            } else if (cndExistente.nombre && mismoLogin && tsC > tsU) {
+              u.nombre = cndExistente.nombre;
+            }
             if (u.creado_manualmente) cndExistente.creado_manualmente = true;
           } else {
             const dniVal = (userDni && userDni !== "00000000") ? userDni : ("4" + Math.floor(1000000 + Math.random() * 9000000));
@@ -3392,8 +3399,14 @@
 
     function cargarBaseDatosLocal() {
       try {
-        localStorage.removeItem("NEXA_RUTA_DB_v2");
-        localStorage.removeItem("NEXA_RUTA_AUDIT_LOG");
+        // Purga automática de residuos y cachés obsoletos (v7.0)
+        ["NEXA_RUTA_DB_v2", "NEXA_RUTA_DB_v1", "NEXA_RUTA_AUDIT_LOG", "NEXA_RUTA_OLD_CACHE", "NEXA_RUTA_LEGACY_DATA"].forEach(k => {
+          try { localStorage.removeItem(k); } catch(e) {}
+        });
+        if (typeof caches !== "undefined" && localStorage.getItem("NEXA_RUTA_CACHE_VER") !== "v7.0") {
+          caches.keys().then(keys => Promise.all(keys.filter(k => k !== "nexa-ruta-v7.0").map(k => caches.delete(k)))).catch(() => {});
+          try { localStorage.setItem("NEXA_RUTA_CACHE_VER", "v7.0"); } catch(e) {}
+        }
         let uEliminados = [];
         try {
           uEliminados = JSON.parse(localStorage.getItem("NEXA_RUTA_USUARIOS_ELIMINADOS") || "[]");
@@ -3416,6 +3429,18 @@
             if (!uEliminados.includes(uNom) && !DB_LOCAL.usuarios.some(x => (x.usuario || '').toLowerCase() === uNom)) {
               DB_LOCAL.usuarios.push(uDef);
             }
+          });
+        }
+
+        // Restaurar empresas modificadas o creadas desde localStorage (CRÍTICO para que cambios de nombre/datos persistan al recargar)
+        const empGuard = safeParseLS("NEXA_RUTA_EMPRESAS_CUSTOM", null);
+        if (Array.isArray(empGuard) && empGuard.length > 0) {
+          DB_LOCAL.empresas = DB_LOCAL.empresas || [];
+          empGuard.forEach(emp => {
+            if (!emp || !emp.id) return;
+            const idxE = DB_LOCAL.empresas.findIndex(x => x.id === emp.id);
+            if (idxE >= 0) DB_LOCAL.empresas[idxE] = { ...DB_LOCAL.empresas[idxE], ...emp };
+            else DB_LOCAL.empresas.push(emp);
           });
         }
 
@@ -3538,6 +3563,7 @@
             clientId: NEXA_CLIENT_ID,
             evento,
             state: {
+              empresas: DB_LOCAL.empresas || [],
               servicios: compactarServiciosParaStorage(DB_LOCAL.servicios || []),
               conductores: DB_LOCAL.conductores || [],
               unidades: DB_LOCAL.unidades || [],
@@ -3587,14 +3613,40 @@
             }
           });
         };
+        if (Array.isArray(st.empresas) && st.empresas.length > 0) {
+          DB_LOCAL.empresas = DB_LOCAL.empresas || [];
+          st.empresas.forEach(re => {
+            if (!re || !re.id) return;
+            const idxE = DB_LOCAL.empresas.findIndex(le => le.id === re.id);
+            if (idxE < 0) { DB_LOCAL.empresas.push(re); huboCambios = true; }
+            else if (Number(re._localUpdatedAt || 0) > Number(DB_LOCAL.empresas[idxE]._localUpdatedAt || 0)) {
+              DB_LOCAL.empresas[idxE] = { ...DB_LOCAL.empresas[idxE], ...re };
+              huboCambios = true;
+            }
+          });
+        }
+        if (Array.isArray(st.usuarios) && st.usuarios.length > 0) {
+          DB_LOCAL.usuarios = DB_LOCAL.usuarios || [];
+          st.usuarios.forEach(ru => {
+            if (!ru || !ru.usuario) return;
+            const uLow = String(ru.usuario).toLowerCase();
+            const idxU = DB_LOCAL.usuarios.findIndex(lu => String(lu.usuario || '').toLowerCase() === uLow);
+            if (idxU < 0) { DB_LOCAL.usuarios.push(ru); huboCambios = true; }
+            else if (Number(ru._localUpdatedAt || 0) > Number(DB_LOCAL.usuarios[idxU]._localUpdatedAt || 0)) {
+              DB_LOCAL.usuarios[idxU] = { ...DB_LOCAL.usuarios[idxU], ...ru };
+              huboCambios = true;
+            }
+          });
+        }
         if (Array.isArray(st.servicios) && st.servicios.length > 0) mergeLocalServicios(st.servicios);
         if (Array.isArray(st.conductores) && st.conductores.length > 0) {
           st.conductores.forEach(rc => {
             if (!rc || !rc.id_conductor) return;
             const idx = (DB_LOCAL.conductores || []).findIndex(lc => lc.id_conductor === rc.id_conductor);
             if (idx < 0) { DB_LOCAL.conductores.push(rc); huboCambios = true; }
-            else if (Number(rc._localUpdatedAt || 0) >= Number(DB_LOCAL.conductores[idx]._localUpdatedAt || 0)) {
+            else if (Number(rc._localUpdatedAt || 0) > Number(DB_LOCAL.conductores[idx]._localUpdatedAt || 0)) {
               DB_LOCAL.conductores[idx] = { ...DB_LOCAL.conductores[idx], ...rc };
+              huboCambios = true;
             }
           });
         }
@@ -3648,14 +3700,22 @@
       }
     }
 
+    let timerPushSrvPendiente = null;
     function guardarBaseDatosLocal(notificar = true) {
       persistirUsuariosYEmpresasLocales();
       if (notificar) {
         notificarCambioRealtime({ tipo: "DB_ACTUALIZADA", timestamp: Date.now() });
         const ahoraMs = Date.now();
-        if (ahoraMs - ultimoPushSrvMs > 400) {
+        if (ahoraMs - ultimoPushSrvMs > 300) {
           ultimoPushSrvMs = ahoraMs;
+          if (timerPushSrvPendiente) { clearTimeout(timerPushSrvPendiente); timerPushSrvPendiente = null; }
           pushEstadoServidorLocal("DB_ACTUALIZADA");
+        } else if (!timerPushSrvPendiente) {
+          timerPushSrvPendiente = setTimeout(() => {
+            timerPushSrvPendiente = null;
+            ultimoPushSrvMs = Date.now();
+            pushEstadoServidorLocal("DB_ACTUALIZADA");
+          }, 350);
         }
       }
     }
@@ -3995,17 +4055,19 @@
               if (!passEnNube) {
                 passEnNube = (uCloud.pass && uCloud.pass.length < 30) ? uCloud.pass : ((uCloud.password && uCloud.password.length < 30) ? uCloud.password : (uKey === 'admin' ? 'Nexa#Admin2026!' : 'Nexa#2026!'));
               }
+              const uLocalPrev = idx >= 0 ? DB_LOCAL.usuarios[idx] : null;
+              const editLocalUsrReciente = uLocalPrev && uLocalPrev._localUpdatedAt && (Date.now() - uLocalPrev._localUpdatedAt < 86400000);
               const uNorm = {
                 id: uCloud.ID_USUARIO || uCloud.id || ("USR-" + Date.now()),
                 usuario: uKey,
                 pass: passEnNube,
-                rol: uCloud.ROL || uCloud.rol || "CONDUCTOR",
-                id_empresa: uCloud.ID_EMPRESA || uCloud.id_empresa || "TRP-001",
+                rol: editLocalUsrReciente ? uLocalPrev.rol : (uCloud.ROL || uCloud.rol || "CONDUCTOR"),
+                id_empresa: editLocalUsrReciente ? uLocalPrev.id_empresa : (uCloud.ID_EMPRESA || uCloud.id_empresa || "TRP-001"),
                 id_conductor: uCloud.ID_CONDUCTOR || uCloud.id_conductor || (idx >= 0 ? DB_LOCAL.usuarios[idx].id_conductor : "") || "",
-                nombre: uCloud.NOMBRE_COMPLETO || uCloud.nombre || uKey,
-                dni: String(uCloud.DNI || uCloud.dni || ""),
-                telefono: String(uCloud.TELEFONO || uCloud.telefono || ""),
-                estado: uCloud.ESTADO || uCloud.estado || "ACTIVO",
+                nombre: editLocalUsrReciente ? uLocalPrev.nombre : (uCloud.NOMBRE_COMPLETO || uCloud.nombre || uKey),
+                dni: editLocalUsrReciente ? uLocalPrev.dni : String(uCloud.DNI || uCloud.dni || ""),
+                telefono: editLocalUsrReciente ? uLocalPrev.telefono : String(uCloud.TELEFONO || uCloud.telefono || ""),
+                estado: editLocalUsrReciente ? uLocalPrev.estado : (uCloud.ESTADO || uCloud.estado || "ACTIVO"),
                 creado_manualmente: (idx >= 0 && DB_LOCAL.usuarios[idx].creado_manualmente) || esCreadoWeb || uCloud.creado_manualmente || false
               };
               if (idx >= 0) {
@@ -4048,7 +4110,7 @@
                 : "Conductor");
 
               const cLocalPrev = idx >= 0 ? DB_LOCAL.conductores[idx] : null;
-              const editLocalCndReciente = cLocalPrev && cLocalPrev._localUpdatedAt && (Date.now() - cLocalPrev._localUpdatedAt < 300000);
+              const editLocalCndReciente = cLocalPrev && cLocalPrev._localUpdatedAt && (Date.now() - cLocalPrev._localUpdatedAt < 86400000);
               const estCloudNorm = (() => {
                 const rawE = String(cCloud.ESTADO || cCloud.estado || "Activo").trim().toLowerCase();
                 if (rawE.includes("susp")) return "Suspendido";
@@ -8476,74 +8538,6 @@ function abrirModalImportarExcelSupervisor() {
   }
 }
 
-function abrirModalModificarProgramacion(codServicio, accion) {
-  const s = (DB_LOCAL.servicios || []).find(x => x.cod_servicio === codServicio);
-  if (!s) return;
-
-  if (accion === 'anular') {
-    const motivo = prompt(`¿Está seguro de anular el servicio ${codServicio}? Ingrese el motivo de cancelación obligatorio:`, "Desistimiento del cliente");
-    if (!motivo) return;
-    s.estado = 'Cancelado';
-    s.motivo_cancelacion = motivo;
-    registrarAuditoriaProgramacion(codServicio, 'Anulación de Servicio', `Servicio anulado. Motivo: ${motivo}`);
-    guardarBaseDatosLocal();
-    mostrarToast(`Servicio ${codServicio} anulado correctamente`, 'warning');
-    const main = document.getElementById("main-stage-area");
-    renderizarModulo03Programacion(main, sesionActual.id_empresa);
-    lucide.createIcons();
-    return;
-  }
-
-  if (accion === 'reprogramar') {
-    const nuevaFecha = prompt(`Reprogramar ${codServicio}. Ingrese nueva fecha (YYYY-MM-DD):`, "2026-11-24");
-    if (!nuevaFecha) return;
-    const motivo = prompt("Ingrese el motivo de reprogramación:", "Cambio de ventana horaria solicitado por cliente");
-    s.fecha_programada = nuevaFecha;
-    s.motivo_reprogramacion = motivo;
-    registrarAuditoriaProgramacion(codServicio, 'Reprogramación de Servicio', `Reprogramado a fecha ${nuevaFecha}. Motivo: ${motivo || 'No especificado'}`);
-    guardarBaseDatosLocal();
-    mostrarToast(`Servicio reprogramado para el ${nuevaFecha}`, 'success');
-    const main = document.getElementById("main-stage-area");
-    renderizarModulo03Programacion(main, sesionActual.id_empresa);
-    lucide.createIcons();
-    return;
-  }
-
-  if (accion === 'placas') {
-    const nuevoTracto = prompt(`Cambiar placa de tracto para ${codServicio} (Actual: ${s.placa_tracto}):`, s.placa_tracto || "V7X-890");
-    const nuevaCarreta = prompt(`Cambiar placa de semirremolque/carreta (Actual: ${s.placa_carreta}):`, s.placa_carreta || "TC8-120");
-    if (nuevoTracto) {
-      const antT = s.placa_tracto;
-      s.placa_tracto = nuevoTracto;
-      if (nuevaCarreta) s.placa_carreta = nuevaCarreta;
-      registrarAuditoriaProgramacion(codServicio, 'Cambio de Placas', `Tracto cambiado de ${antT} a ${nuevoTracto}. Carreta: ${nuevaCarreta || s.placa_carreta}`);
-      guardarBaseDatosLocal();
-      mostrarToast(`Placas actualizadas para ${codServicio}`, 'success');
-      const main = document.getElementById("main-stage-area");
-      renderizarModulo03Programacion(main, sesionActual.id_empresa);
-      lucide.createIcons();
-    }
-    return;
-  }
-
-  if (accion === 'personal') {
-    const nuevoCnd = prompt(`Asignar nuevo conductor para ${codServicio} (Actual: ${s.conductor_nombre}):`, s.conductor_nombre || "Juan Carlos Pérez");
-    const nuevoAux = prompt(`Asignar nuevo auxiliar para ${codServicio} (Actual: ${s.auxiliar}):`, s.auxiliar || "Mario Silva");
-    if (nuevoCnd) {
-      const antC = s.conductor_nombre;
-      s.conductor_nombre = nuevoCnd;
-      if (nuevoAux) s.auxiliar = nuevoAux;
-      registrarAuditoriaProgramacion(codServicio, 'Cambio de Personal', `Conductor cambiado de ${antC} a ${nuevoCnd}. Auxiliar: ${nuevoAux || s.auxiliar}`);
-      guardarBaseDatosLocal();
-      mostrarToast(`Personal reasignado para ${codServicio}`, 'success');
-      const main = document.getElementById("main-stage-area");
-      renderizarModulo03Programacion(main, sesionActual.id_empresa);
-      lucide.createIcons();
-    }
-    return;
-  }
-}
-
 function registrarAuditoriaProgramacion(codServicio, accion, detalle) {
   if (!DB_LOCAL.auditoria_programacion) DB_LOCAL.auditoria_programacion = [];
   const now = new Date();
@@ -9751,24 +9745,43 @@ async function guardarPersonalForm() {
       c.tiene_app = accesoApp === "Autorizado";
       c.creado_manualmente = true;
       c._localUpdatedAt = Date.now();
-      // Sincronizar con registro vinculado en DB_LOCAL.usuarios si existe (ej. USR-103)
-      const usrVin = (DB_LOCAL.usuarios || []).find(u =>
+      // Sincronizar con todos los registros vinculados en DB_LOCAL.usuarios si existen (ej. USR-103)
+      const usrsVin = (DB_LOCAL.usuarios || []).filter(u =>
         (c.id_usuario && u.id === c.id_usuario) ||
         (u.id_conductor && u.id_conductor === c.id_conductor) ||
         (usuarioLogin && (u.usuario || "").toLowerCase() === usuarioLogin)
       );
-      if (usrVin) {
+      usrsVin.forEach(usrVin => {
         usrVin.nombre = nombre;
         usrVin.dni = dni;
         usrVin.telefono = telefono;
-        usrVin.usuario = usuarioLogin;
+        if ((usrVin.usuario || "").toLowerCase() === usuarioLogin || usrsVin.length === 1) {
+          usrVin.usuario = usuarioLogin;
+        }
         usrVin.pass = pass;
         usrVin.estado = estado === "Activo" ? "ACTIVO" : "INACTIVO";
         usrVin.acceso_autorizado = accesoApp === "Autorizado";
-        if (typeof encolarPendiente === "function") {
-          encolarPendiente({ action: "admin/crear_usuario", nuevoUsuario: usrVin });
-        }
+        usrVin.creado_manualmente = true;
+        usrVin._localUpdatedAt = Date.now();
+      });
+      if (usrsVin.length > 0 && typeof encolarPendiente === "function") {
+        encolarPendiente({ action: "admin/crear_usuario", nuevoUsuario: usrsVin[0] });
       }
+      // Propagar cambio de nombre a servicios activos no finalizados
+      (DB_LOCAL.servicios || []).forEach(s => {
+        if (servicioEstaFinalizado(s)) return;
+        if (s.id_conductor === c.id_conductor || s.conductor === c.id_conductor) {
+          s.conductor_nombre = nombre;
+          s.conductor_dni = dni;
+          s.conductor_licencia = licencia;
+          s._localUpdatedAt = Date.now();
+        }
+        if (s.auxiliar_id === c.id_conductor) {
+          s.auxiliar = nombre;
+          s.auxiliar_nombre = nombre;
+          s._localUpdatedAt = Date.now();
+        }
+      });
       if (typeof encolarPendiente === "function") {
         encolarPendiente({ action: "supervisor/crear_conductor", nuevoConductor: { ...c, _localUpdatedAt: undefined } });
       }
@@ -11171,27 +11184,27 @@ function renderizarModulo07Configuracion(main, empId) {
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
               <div>
                 <label class="block font-bold text-slate-700 mb-1">Nombre / Razón Social:</label>
-                <input type="text" id="cfg-gen-nombre" value="${cfg.general.nombre}" class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-navy-900 outline-none">
+                <input type="text" id="cfg-gen-nombre" value="${((DB_LOCAL.empresas || []).find(e => e.id === empId)?.razonSocial) || (cfg.general && cfg.general.nombre) || obtenerNombreEmpresa(empId)}" class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-navy-900 outline-none">
               </div>
               <div>
                 <label class="block font-bold text-slate-700 mb-1">RUC Fiscal:</label>
-                <input type="text" id="cfg-gen-ruc" value="${cfg.general.ruc}" class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-navy-900 outline-none">
+                <input type="text" id="cfg-gen-ruc" value="${((DB_LOCAL.empresas || []).find(e => e.id === empId)?.ruc) || (cfg.general && cfg.general.ruc) || ''}" class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-navy-900 outline-none">
               </div>
               <div>
                 <label class="block font-bold text-slate-700 mb-1">Dirección Legal / Base Operativa:</label>
-                <input type="text" id="cfg-gen-dir" value="${cfg.general.direccion}" class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 outline-none">
+                <input type="text" id="cfg-gen-dir" value="${((DB_LOCAL.empresas || []).find(e => e.id === empId)?.direccion) || (cfg.general && cfg.general.direccion) || ''}" class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 outline-none">
               </div>
               <div>
                 <label class="block font-bold text-slate-700 mb-1">Teléfono Central:</label>
-                <input type="text" id="cfg-gen-tel" value="${cfg.general.telefono}" class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 outline-none">
+                <input type="text" id="cfg-gen-tel" value="${((DB_LOCAL.empresas || []).find(e => e.id === empId)?.telefono) || (cfg.general && cfg.general.telefono) || ''}" class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 outline-none">
               </div>
               <div>
                 <label class="block font-bold text-slate-700 mb-1">Correo de Operaciones:</label>
-                <input type="email" id="cfg-gen-correo" value="${cfg.general.correo || 'operaciones@empresa.com'}" class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 outline-none">
+                <input type="email" id="cfg-gen-correo" value="${((DB_LOCAL.empresas || []).find(e => e.id === empId)?.email) || (cfg.general && cfg.general.correo) || 'operaciones@empresa.com'}" class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 outline-none">
               </div>
               <div>
                 <label class="block font-bold text-slate-700 mb-1">Zona Horaria Oficial:</label>
-                <input type="text" id="cfg-gen-zona" value="${cfg.general.zonaHoraria}" disabled class="w-full p-2.5 bg-slate-100 border border-slate-200 rounded-xl text-xs text-slate-500 font-mono">
+                <input type="text" id="cfg-gen-zona" value="${(cfg.general && cfg.general.zonaHoraria) || 'America/Lima (UTC-5)'}" disabled class="w-full p-2.5 bg-slate-100 border border-slate-200 rounded-xl text-xs text-slate-500 font-mono">
               </div>
             </div>
           </div>
@@ -11292,15 +11305,34 @@ function guardarConfiguracionEmpresaWeb() {
     };
   }
 
-  // Guardar datos generales si estamos en pestaña D
+  // Guardar datos generales si estamos en pestaña D (sincronizando también DB_LOCAL.empresas para que el nombre cambie en toda la plataforma y persista al recargar)
   const inpNom = document.getElementById("cfg-gen-nombre");
   if (inpNom) {
     if (!DB_LOCAL.configuracion.general) DB_LOCAL.configuracion.general = {};
-    DB_LOCAL.configuracion.general.nombre = inpNom.value.trim();
-    DB_LOCAL.configuracion.general.ruc = (document.getElementById("cfg-gen-ruc") ? document.getElementById("cfg-gen-ruc").value : '').trim();
-    DB_LOCAL.configuracion.general.direccion = (document.getElementById("cfg-gen-dir") ? document.getElementById("cfg-gen-dir").value : '').trim();
-    DB_LOCAL.configuracion.general.telefono = (document.getElementById("cfg-gen-tel") ? document.getElementById("cfg-gen-tel").value : '').trim();
-    DB_LOCAL.configuracion.general.correo = (document.getElementById("cfg-gen-correo") ? document.getElementById("cfg-gen-correo").value : '').trim();
+    const nuevoNomEmp = inpNom.value.trim();
+    const nuevoRucEmp = (document.getElementById("cfg-gen-ruc") ? document.getElementById("cfg-gen-ruc").value : '').trim();
+    const nuevaDirEmp = (document.getElementById("cfg-gen-dir") ? document.getElementById("cfg-gen-dir").value : '').trim();
+    const nuevoTelEmp = (document.getElementById("cfg-gen-tel") ? document.getElementById("cfg-gen-tel").value : '').trim();
+    const nuevoCorreoEmp = (document.getElementById("cfg-gen-correo") ? document.getElementById("cfg-gen-correo").value : '').trim();
+
+    DB_LOCAL.configuracion.general.nombre = nuevoNomEmp;
+    DB_LOCAL.configuracion.general.ruc = nuevoRucEmp;
+    DB_LOCAL.configuracion.general.direccion = nuevaDirEmp;
+    DB_LOCAL.configuracion.general.telefono = nuevoTelEmp;
+    DB_LOCAL.configuracion.general.correo = nuevoCorreoEmp;
+
+    const empIdAct = sesionActual && sesionActual.id_empresa && sesionActual.id_empresa !== 'TODAS' ? sesionActual.id_empresa : ((DB_LOCAL.empresas && DB_LOCAL.empresas[0]) ? DB_LOCAL.empresas[0].id : 'TRP-001');
+    const empObj = (DB_LOCAL.empresas || []).find(e => e.id === empIdAct);
+    if (empObj && nuevoNomEmp) {
+      empObj.razonSocial = nuevoNomEmp;
+      if (nuevoRucEmp) empObj.ruc = nuevoRucEmp;
+      if (nuevaDirEmp) empObj.direccion = nuevaDirEmp;
+      if (nuevoTelEmp) empObj.telefono = nuevoTelEmp;
+      if (nuevoCorreoEmp) empObj.email = nuevoCorreoEmp;
+      empObj._localUpdatedAt = Date.now();
+    }
+    const lblSideEmp = document.getElementById("lbl-sidebar-empresa-nombre");
+    if (lblSideEmp && nuevoNomEmp) lblSideEmp.textContent = nuevoNomEmp;
   }
 
   // Guardar pestaña E
@@ -14038,8 +14070,18 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
             razonSocial: nombre,
             direccion: dir,
             telefono: tel,
-            estado: estado
+            estado: estado,
+            _localUpdatedAt: Date.now()
           };
+          if (DB_LOCAL.configuracion && DB_LOCAL.configuracion.general && (!sesionActual || sesionActual.id_empresa === idEditar || idEditar === 'TRP-001')) {
+            DB_LOCAL.configuracion.general.nombre = nombre;
+            DB_LOCAL.configuracion.general.ruc = ruc;
+            DB_LOCAL.configuracion.general.direccion = dir;
+            DB_LOCAL.configuracion.general.telefono = tel;
+          }
+          const lblSideEmp = document.getElementById("lbl-sidebar-empresa-nombre");
+          if (lblSideEmp && sesionActual && sesionActual.id_empresa === idEditar) lblSideEmp.textContent = nombre;
+          registrarEventoAuditoria("Edición Empresa", `Empresa ${idEditar} actualizada: ${nombre} (RUC ${ruc})`, "Empresas");
           mostrarToast(`✅ Empresa ${nombre} actualizada con éxito`, "success");
         }
       } else {
@@ -14051,12 +14093,14 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
           direccion: dir,
           telefono: tel,
           contacto: "Administrador",
-          estado: estado
+          estado: estado,
+          _localUpdatedAt: Date.now()
         });
+        registrarEventoAuditoria("Creación Empresa", `Nueva empresa ${nuevoId}: ${nombre} (RUC ${ruc})`, "Empresas");
         mostrarToast(`✅ Nueva empresa ${nombre} registrada con éxito`, "success");
       }
 
-      guardarBaseDatosLocal(false);
+      guardarBaseDatosLocal(true);
       cerrarModal("modal-crear-empresa");
 
       if (seccionAdminActual === 'empresas' || seccionAdminActual === 'dashboard_global') {
@@ -15279,28 +15323,12 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
       mostrarToast("Reporte PDF detallado en cuadros generado", "success");
     }
 
-    function abrirModalCrearEmpresaAdmin() {
-      document.getElementById("modal-crear-empresa").classList.remove("hidden");
-    }
-
-    function guardarNuevaEmpresaAdmin() {
-      const ruc = document.getElementById("nueva-emp-ruc").value.trim();
-      const nombre = document.getElementById("nueva-emp-nombre").value.trim();
-      const dir = document.getElementById("nueva-emp-dir").value.trim();
-      const tel = document.getElementById("nueva-emp-tel").value.trim();
-
-      const id = "TRP-00" + (DB_LOCAL.empresas.length + 1);
-      DB_LOCAL.empresas.push({ id, ruc, razonSocial: nombre, direccion: dir, telefono: tel, contacto: "Administrador", estado: "ACTIVA" });
-
-      cerrarModal("modal-crear-empresa");
-      mostrarToast(`Empresa ${nombre} creada exitosamente`, "success");
-      mostrarSeccionAdmin('empresas');
-    }
-
     function toggleEstadoEmpresaAdmin(idEmpresa) {
       const emp = DB_LOCAL.empresas.find(e => e.id === idEmpresa);
       if (emp) {
         emp.estado = emp.estado === "ACTIVA" ? "INACTIVA" : "ACTIVA";
+        emp._localUpdatedAt = Date.now();
+        guardarBaseDatosLocal(true);
         mostrarToast(`Empresa ${emp.razonSocial} ahora está ${emp.estado}`, "info");
         mostrarSeccionAdmin('empresas');
       }
@@ -16349,27 +16377,10 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
         const modalUnlock = document.getElementById("modal-admin-unlock");
         if (modalUnlock) {
           modalUnlock.classList.remove("hidden");
-          const inp = document.getElementById("input-unlock-admin-pass");
-          if (inp) {
-            inp.value = "Nexa#Admin2026!";
-            inp.focus();
-          }
-          lucide.createIcons();
-        }
-      }
-    }
-
-    function abrirPanelControlTotalWeb() {
-      if (sesionActual && (sesionActual.rol === "ADMIN_GENERAL" || sesionActual.usuario === "admin")) {
-        mostrarModalPanelControlTotal();
-      } else {
-        const modalUnlock = document.getElementById("modal-admin-unlock");
-        if (modalUnlock) {
-          modalUnlock.classList.remove("hidden");
           const inUser = document.getElementById("input-unlock-admin-user");
           if (inUser && !inUser.value) inUser.value = "admin";
           const inp = document.getElementById("input-unlock-admin-pass");
-          if (inp && !inp.value) inp.value = "admin123";
+          if (inp && !inp.value) inp.value = "Nexa#Admin2026!";
           lucide.createIcons();
         }
       }
@@ -17739,7 +17750,8 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
         acceso_autorizado: accesoAut,
         permisos: permisosCustom,
         ultimo_acceso: idxExist >= 0 ? (DB_LOCAL.usuarios[idxExist].ultimo_acceso || "Sin ingresos aún") : "Sin ingresos aún",
-        creado_manualmente: true
+        creado_manualmente: true,
+        _localUpdatedAt: Date.now()
       };
 
       if (idxExist >= 0) {
@@ -17750,10 +17762,14 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
 
       // Aplicar de inmediato si el usuario editado corresponde a la sesión activa
       if (sesionActual && String(sesionActual.usuario || '').toLowerCase() === login) {
+        sesionActual.nombre = nuevoUsr.nombre;
         sesionActual.rol = rol;
         sesionActual.permisos = permisosCustom;
         sesionActual.acceso_autorizado = accesoAut;
         sesionActual.estado = estado;
+        const lblUsr = document.getElementById("lbl-logged-user-name");
+        if (lblUsr) lblUsr.textContent = nuevoUsr.nombre;
+        try { localStorage.setItem("NEXA_RUTA_ACTIVE_SESSION", JSON.stringify(sesionActual)); } catch(e) {}
       }
 
       registrarEventoAuditoria(
@@ -17785,56 +17801,8 @@ function abrirPortalEmpresaDesdeSuperAdmin(idEmpresa) {
     }
 
     // =========================================================================
-    // PLANTILLA EXCEL Y CARGA MASIVA DE USUARIOS (SheetJS XLSX)
+    // CARGA MASIVA DE USUARIOS LEGACY (redirige a plantilla unificada de 02. USUARIOS)
     // =========================================================================
-
-    function descargarPlantillaUsuariosExcel() {
-      if (typeof XLSX === 'undefined') {
-        mostrarToast("Librería Excel cargando, por favor intenta en un segundo", "error");
-        return;
-      }
-
-      const wb = XLSX.utils.book_new();
-
-      // Hoja 1: Matriz de Usuarios
-      const encabezados = [
-        "NOMBRES_Y_APELLIDOS", "USUARIO", "CONTRASENA", "ROL", "EMPRESA_O_RUC", 
-        "DNI", "TELEFONO", "LICENCIA", "CATEGORIA", "PLACA_TRACTO", "PLACA_CARRETA", "ESTADO"
-      ];
-
-      const filasEjemplo = [
-        ["Carlos Benítez", "carlos.admin", "Nexa#Admin2026!", "ADMIN_GENERAL", "TODAS", "40123456", "998877665", "", "", "", "", "ACTIVO"],
-        ["Laura Morales", "laura.admin", "Nexa#Admin2026!", "ADMINISTRATIVO", "TRP-001", "41876543", "991234567", "", "", "", "", "ACTIVO"],
-        ["Roberto Sánchez", "roberto.prog", "Nexa#Prog2026!", "PROGRAMADOR", "TRP-001", "42987654", "992345678", "", "", "", "", "ACTIVO"],
-        ["Diego Flores", "diego.seg", "Nexa#Seg2026!", "SEGUIMIENTO", "TRP-001", "43098765", "993456789", "", "", "", "", "ACTIVO"],
-        ["Valeria Gómez", "valeria.ger", "Nexa#Ger2026!", "GERENCIA", "TRP-001", "44109876", "994567890", "", "", "", "", "ACTIVO"],
-        ["Hernán Castro", "hernan.mant", "Nexa#Mant2026!", "MANTENIMIENTO", "TRP-001", "45210987", "995678901", "", "", "", "", "ACTIVO"],
-        ["Juan Carlos Pérez", "juan.perez", "Nexa#Cond2026!", "CONDUCTOR", "TRP-001", "42345678", "976543210", "Q42345678", "A-IIIc", "V7X-890", "TC8-120", "ACTIVO"],
-        ["Aceros Arequipa S.A.", "cliente.aceros", "Nexa#Cli2026!", "INVITADO", "20100070970", "20100070970", "996789012", "", "", "", "", "ACTIVO"]
-      ];
-
-      const wsUsuarios = XLSX.utils.aoa_to_sheet([encabezados, ...filasEjemplo]);
-      XLSX.utils.book_append_sheet(wb, wsUsuarios, "USUARIOS_NEXARUTA");
-
-      // Hoja 2: Guía de Roles y Permisos Oficiales
-      const guiaEncabezados = ["ROL_OFICIAL", "NOMBRE_PERFIL", "ACCESO_WEB", "ACCESO_APP", "PERMISOS_PRINCIPALES", "DESCRIPCIÓN"];
-      const guiaFilas = [
-        ["ADMIN_GENERAL", "Administrador General", "SÍ", "SÍ", "Control total del sistema", "Acceso maestro a todas las empresas, configuraciones y usuarios."],
-        ["ADMINISTRATIVO", "Administrativo", "SÍ", "NO", "Programar, modificar, usuarios y reportes", "Gestión administrativa, personal, reportes y dashboards."],
-        ["PROGRAMADOR", "Programación", "SÍ", "SÍ (autorizadas)", "Cargar rutas, asignar conductor, tracto, carreta y flota", "Control de programación de despacho y asignación de activos."],
-        ["SEGUIMIENTO", "Operaciones / Seguimiento", "SÍ", "NO", "Consultar servicios y seguimiento (Solo lectura)", "Monitoreo satelital en vivo, odómetros, fotos e incidencias sin modificar."],
-        ["GERENCIA", "Gerencia", "SÍ", "NO", "Consultar indicadores y reportes (Solo lectura)", "Dashboard ejecutivo, KPIs de flota y exportación de reportes PDF."],
-        ["MANTENIMIENTO", "Mantenimiento", "SÍ", "NO", "Gestionar funciones de mantenimiento", "Monitoreo de estado de unidades, odómetros e incidencias mecánicas."],
-        ["CONDUCTOR", "Conductor", "NO", "SÍ", "Ejecutar servicios y registrar información", "Uso exclusivo en la App móvil: odómetros, GPS en tiempo real y fotos."],
-        ["INVITADO", "Cliente Invitado", "SÍ (independiente)", "NO", "Consultar exclusivamente sus servicios", "Visualización segura de despachos respecto a su empresa o RUC."]
-      ];
-
-      const wsGuia = XLSX.utils.aoa_to_sheet([guiaEncabezados, ...guiaFilas]);
-      XLSX.utils.book_append_sheet(wb, wsGuia, "GUIA_ROLES_PERMISOS");
-
-      XLSX.writeFile(wb, "Plantilla_Usuarios_NexaRuta.xlsx");
-      mostrarToast("Plantilla oficial de usuarios descargada (.xlsx)", "success");
-    }
 
     function abrirModalImportarUsuariosExcel() {
       usuariosParaImportarExcel = [];

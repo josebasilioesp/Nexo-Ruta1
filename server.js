@@ -21,6 +21,7 @@ const MIME_TYPES = {
 let syncState = {
   version: 1,
   updatedAt: 0,
+  empresas: [],
   servicios: [],
   conductores: [],
   unidades: [],
@@ -160,10 +161,11 @@ const server = http.createServer((req, res) => {
       try {
         const body = JSON.parse(rawBody || '{}');
         const st = body.state || body;
+        if (Array.isArray(st.empresas)) syncState.empresas = mergeByKey(syncState.empresas, st.empresas, e => e && e.id, (p, i) => (Number(i._localUpdatedAt || 0) >= Number(p._localUpdatedAt || 0) ? { ...p, ...i } : { ...i, ...p }));
         if (Array.isArray(st.servicios)) syncState.servicios = mergeByKey(syncState.servicios, st.servicios, s => s && s.cod_servicio, mergeServicioRecord);
         if (Array.isArray(st.conductores)) syncState.conductores = mergeByKey(syncState.conductores, st.conductores, c => c && c.id_conductor, (p, i) => (Number(i._localUpdatedAt || 0) >= Number(p._localUpdatedAt || 0) ? { ...p, ...i } : { ...i, ...p }));
         if (Array.isArray(st.unidades)) syncState.unidades = mergeByKey(syncState.unidades, st.unidades, u => u && u.placa);
-        if (Array.isArray(st.usuarios)) syncState.usuarios = mergeByKey(syncState.usuarios, st.usuarios, u => u && String(u.usuario || '').toLowerCase());
+        if (Array.isArray(st.usuarios)) syncState.usuarios = mergeByKey(syncState.usuarios, st.usuarios, u => u && String(u.usuario || '').toLowerCase(), (p, i) => (Number(i._localUpdatedAt || 0) >= Number(p._localUpdatedAt || 0) ? { ...p, ...i } : { ...i, ...p }));
         if (Array.isArray(st.ubicaciones)) syncState.ubicaciones = mergeByKey(st.ubicaciones, syncState.ubicaciones, u => u && u.id_ubicacion).slice(0, 300);
         if (Array.isArray(st.evidencias)) syncState.evidencias = mergeByKey(st.evidencias, syncState.evidencias, e => e && e.id_evidencia).slice(0, 200);
         if (Array.isArray(st.incidencias)) syncState.incidencias = mergeByKey(st.incidencias, syncState.incidencias, i => i && i.id_incidencia).slice(0, 150);
